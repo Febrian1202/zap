@@ -1,10 +1,10 @@
-# Zap — Struktur Folder
+# Zap — Struktur Folder (TUI Edition)
 
-Struktur ini dirancang tumbuh bertahap sesuai roadmap, bukan langsung dibuat lengkap dari awal. Jangan bikin folder kosong "buat nanti" — tambah struktur baru cuma pas beneran dibutuhkan.
+Prinsip utama struktur ini: **pisahkan logic (core) dari tampilan (TUI)**. Ini bukan cuma soal rapi-rapian folder — ini yang bikin kamu bisa `cargo test` logic tanpa perlu jalanin TUI, dan bikin debug jauh lebih gampang (bug di HTTP call vs bug di rendering jadi jelas bedanya).
 
 ---
 
-## Struktur untuk Fase 0-2 (mulai dari sini)
+## Struktur untuk Fase 0-2 (core logic dulu, belum ada UI)
 
 ```
 zap/
@@ -13,22 +13,20 @@ zap/
 ├── .gitignore
 ├── README.md
 └── src/
-    ├── main.rs          # entry point, parsing CLI args, panggil fungsi lain
-    ├── cli.rs           # definisi struct clap (Command, Args)
-    ├── request.rs       # struct Request, logic kirim HTTP request
-    ├── response.rs      # struct Response, logic format/print output
-    ├── storage.rs       # save/load SavedRequest ke/dari JSON
+    ├── main.rs          # sementara: cuma buat manual testing logic, BUKAN TUI/CLI penuh
+    ├── request.rs       # struct Request, fungsi send()
+    ├── response.rs      # struct Response
+    ├── storage.rs       # save/load SavedRequest & Environment ke/dari JSON
     └── error.rs         # custom error enum (ZapError)
 ```
 
-**Kenapa flat kayak gini** (bukan langsung bikin folder `src/commands/`, `src/models/`, dst)?
-Karena di Fase 0-2 jumlah file kamu masih sedikit (5-6 file). Bikin nested folder buat 5 file itu udah over-engineering — nambah kompleksitas navigasi tanpa manfaat nyata.
+Di tahap ini jangan bikin folder `ui/` dulu — belum ada isinya, dan folder kosong cuma bikin bingung.
 
 ---
 
-## Kapan mulai split ke folder (baru relevan mulai Fase 3+)
+## Struktur mulai Fase 3 (TUI mulai masuk)
 
-Kalau `src/` udah mulai kerasa penuh (misal >8-10 file), baru refactor ke:
+Di sinilah pemisahan core vs UI mulai kelihatan jelas:
 
 ```
 zap/
@@ -37,55 +35,77 @@ zap/
 ├── .gitignore
 ├── README.md
 └── src/
-    ├── main.rs
-    ├── cli.rs                   # definisi clap commands
-    ├── error.rs                 # ZapError enum
-    ├── http/
+    ├── main.rs                  # entry point, cuma manggil app::run()
+    ├── error.rs                 # ZapError enum (dipakai core & UI)
+    │
+    ├── core/                    # LOGIC — tidak tahu apa itu "layar" atau "keyboard"
     │   ├── mod.rs
-    │   ├── request.rs           # struct Request + logic kirim
-    │   └── response.rs          # struct Response + formatting
-    ├── storage/
-    │   ├── mod.rs
-    │   ├── requests.rs          # SavedRequest, save/load
-    │   └── environments.rs      # Environment, save/load
-    └── commands/                # opsional: kalau logic tiap command mulai panjang
+    │   ├── request.rs           # struct Request, fungsi send()
+    │   ├── response.rs          # struct Response
+    │   └── storage.rs           # SavedRequest, Environment, save/load JSON
+    │
+    └── ui/                      # TAMPILAN — cuma render & handle input
         ├── mod.rs
-        ├── run.rs
-        ├── save.rs
-        └── env.rs
+        ├── app.rs                # struct App (state utama: mode, selected item, dst)
+        ├── event.rs              # baca keyboard input, terjemahkan jadi Action
+        ├── layout.rs             # susunan panel (list kiri, detail kanan, dst)
+        └── views/
+            ├── mod.rs
+            ├── list_view.rs      # render panel list saved request
+            ├── detail_view.rs    # render panel response/detail
+            └── form_view.rs      # render form input request baru (Fase 4+)
 ```
 
-**Sinyal kamu sudah waktunya pindah ke struktur ini:**
-- `main.rs` udah lebih dari ~150-200 baris
-- Kamu kesulitan nyari "logic environment ada di mana ya" karena numpuk di satu file
-- Ada 2+ konsep berbeda (request storage vs environment storage) yang campur di satu file `storage.rs`
+**Aturan pemisahan yang wajib dijaga:**
+- Kode di `core/` **tidak boleh** import apapun dari `ratatui` atau `crossterm`. Kalau kamu ketemu kondisi di mana `core/` "butuh tahu" soal UI, itu tanda ada logic yang salah taruh.
+- Kode di `ui/` boleh manggil fungsi dari `core/`, tapi nggak sebaliknya.
+- `struct App` di `ui/app.rs` boleh nyimpen data dari `core` (misal `Vec<SavedRequest>` yang lagi ditampilin), tapi App sendiri adalah konsep UI (dia nyimpen "state layar"), bukan konsep bisnis logic.
 
 ---
 
-## File pendukung yang perlu ada dari awal
+## Kapan mulai pecah lebih detail lagi (Fase 6+, opsional)
+
+Kalau `views/` udah mulai banyak dan tiap view logic-nya kompleks (misal butuh sub-komponen), baru pertimbangkan:
+
+```
+    └── ui/
+        ├── ...
+        └── widgets/              # komponen kecil yang dipakai berulang antar view
+            ├── mod.rs
+            ├── status_bar.rs
+            └── loading_spinner.rs
+```
+
+Jangan bikin folder `widgets/` dari awal — baru relevan kalau ada komponen yang beneran dipakai di 2+ tempat berbeda.
+
+---
+
+## File pendukung
 
 ### `.gitignore`
 ```
 /target
 ```
-Catatan: untuk project **binary** (bukan library), `Cargo.lock` sebaiknya **di-commit** ke git, bukan di-ignore — beda dari kebiasaan pada library crate.
+`Cargo.lock` sebaiknya **di-commit** untuk project binary (bukan di-ignore).
 
 ### Lokasi data user
-Data seperti saved request dan environment **bukan disimpan di folder project**, tapi di home directory user:
-
 ```
 ~/.zap/
-├── requests.json       # saved requests (Fase 2)
-└── environments.json   # environment variables (Fase 3)
+├── requests.json       # saved requests
+└── environments.json   # environment variables
 ```
-
-Pakai crate `dirs` (ringan, cuma butuh satu fungsi: `dirs::home_dir()`) buat resolve path ini secara cross-platform — jangan hardcode path seperti `/home/user/...`.
+Pakai crate `dirs` buat resolve path `home_dir()` secara cross-platform.
 
 ---
 
-## Aturan biar struktur nggak kebablasan
+## Sinyal kapan struktur ini perlu direfactor lagi
 
-1. **Jangan bikin folder kosong "buat nanti"** — folder `commands/` baru dibuat pas kamu beneran nulis command ketiga, bukan disiapkan dari Fase 0.
-2. **`mod.rs` cuma buat re-export**, jangan taruh logic di situ.
-3. **Satu file = satu tanggung jawab jelas.** Kalau `request.rs` udah mulai ngurusin storage juga, itu tanda harus dipisah.
-4. Refactor struktur folder itu **reaktif** (respons terhadap rasa sakit nyata: file kepanjangan, susah dicari), bukan **proaktif** (nyiapin struktur "ideal" di awal sebelum ada kebutuhan).
+- `ui/app.rs` udah lebih dari ~200 baris → mulai pecah state jadi beberapa struct kecil per "mode"
+- Ada logic yang ditulis dua kali di dua `view` berbeda → waktunya jadi `widgets/`
+- Kamu bingung sendiri nyari "ini logic HTTP-nya di mana" → tanda ada kode `core` yang nyasar ke `ui`
+
+## Aturan umum
+
+1. **Core duluan, UI belakangan** — jangan bikin folder `ui/` sebelum `core/` udah teruji jalan (lihat roadmap Fase 1-2).
+2. **`mod.rs` cuma re-export**, jangan taruh logic di situ.
+3. Refactor struktur itu **reaktif** (respons ke rasa sakit nyata), bukan proaktif (nyiapin struktur "ideal" sebelum dibutuhkan).
