@@ -1,10 +1,11 @@
+use crate::cli::HttpMethod;
 use crate::error::ZapError;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::str::FromStr;
 
 pub struct ZapRequest {
-    pub method: String,
+    pub method: HttpMethod,
     pub url: String,
     pub headers: Vec<String>,
     pub body: Option<String>,
@@ -14,9 +15,15 @@ impl ZapRequest {
     pub fn send(self) -> Result<reqwest::blocking::Response, ZapError> {
         let client = Client::new();
 
-        // Konversi text method jadi tipe reqwest::Method
-        let method = reqwest::Method::from_str(&self.method.to_uppercase())
-            .map_err(|_| ZapError::InvalidMethod(self.method.clone()))?;
+        let method = match self.method {
+            HttpMethod::Get => reqwest::Method::GET,
+            HttpMethod::Post => reqwest::Method::POST,
+            HttpMethod::Put => reqwest::Method::PUT,
+            HttpMethod::Delete => reqwest::Method::DELETE,
+            HttpMethod::Patch => reqwest::Method::PATCH,
+            HttpMethod::Head => reqwest::Method::HEAD,
+            HttpMethod::Options => reqwest::Method::OPTIONS,
+        };
 
         // Parsing text headers ("Key : Value") jadi reqwest HeaderMap
         let mut header_map = HeaderMap::new();

@@ -3,7 +3,6 @@ use std::fmt;
 pub enum ZapError {
     HTTPError(reqwest::Error),
     InvalidHeader(String),
-    InvalidMethod(String),
 }
 
 impl fmt::Display for ZapError {
@@ -13,7 +12,6 @@ impl fmt::Display for ZapError {
             ZapError::InvalidHeader(header) => {
                 write!(f, "Invalid header format (expected Key: Value): {}", header)
             }
-            ZapError::InvalidMethod(method) => write!(f, "Invalid HTTP method: {}", method),
         }
     }
 }
