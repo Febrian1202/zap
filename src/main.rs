@@ -1,4 +1,5 @@
 mod cli;
+mod env;
 mod error;
 mod request;
 mod response;
@@ -19,6 +20,7 @@ fn main() {
             url,
             headers,
             body,
+            env,
         } => {
             // Eksekusi Request seperti biasa
             let zap_req = ZapRequest {
@@ -37,8 +39,23 @@ fn main() {
             };
             storage::save_last_request(&saved_format);
 
+            let mut active_env = None;
+            let loaded_envs = storage::load_environment();
+
+            if let Some(env_name) = env {
+                active_env = loaded_envs.iter().find(|e| e.name == env_name);
+
+                if active_env.is_none() {
+                    eprintln!(
+                        "Environment '{}' tidak ditemukan di environment.json",
+                        env_name
+                    );
+                    process::exit(1);
+                }
+            }
+
             // Eksekusi
-            match zap_req.send() {
+            match zap_req.send(active_env) {
                 Ok(res) => response::print_response(res),
                 Err(e) => {
                     eprintln!("Error: {}", e);
@@ -71,7 +88,7 @@ fn main() {
             }
         }
 
-        Commands::Run { name } => {
+        Commands::Run { name, env } => {
             let collection = storage::load_collection();
             if let Some(saved) = collection.get(&name) {
                 // Konversi format simpanan ke ZapRequest
@@ -98,8 +115,23 @@ fn main() {
                     body: saved.body.clone(),
                 };
 
+                // Cari environment aktif
+                let mut active_env = None;
+                let loaded_envs = storage::load_environment();
+
+                if let Some(env_name) = env {
+                    active_env = loaded_envs.iter().find(|e| e.name == env_name);
+                    if active_env.is_none() {
+                        eprintln!(
+                            "Environment '{}' tidak ditemukan di environment.json",
+                            env_name
+                        );
+                        process::exit(1);
+                    }
+                }
+
                 // Eksekusi
-                match zap_req.send() {
+                match zap_req.send(active_env) {
                     Ok(res) => response::print_response(res),
                     Err(e) => {
                         eprintln!("Error: {}", e);

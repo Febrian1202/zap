@@ -32,12 +32,17 @@ pub enum Commands {
 
         #[arg(short = 'd', long = "data")]
         body: Option<String>,
+
+        #[arg(short = 'e', long = "env")]
+        env: Option<String>,
     },
     Save {
         name: String,
     },
     Run {
         name: String,
+        #[arg(short = 'e', long = "env")]
+        env: Option<String>,
     },
     List,
 }

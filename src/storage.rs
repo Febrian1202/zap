@@ -12,6 +12,12 @@ pub struct SavedRequest {
     pub body: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Environment {
+    pub name: String,
+    pub vars: HashMap<String, String>,
+}
+
 // Helper untuk mendapatkan folder ~/.zap/
 fn get_storage_path(filename: &str) -> PathBuf {
     let mut path = dirs::home_dir().expect("Could not find home directory");
@@ -58,4 +64,21 @@ pub fn save_collection(collection: &HashMap<String, SavedRequest>) {
     let path = get_storage_path("request.json");
     let data = serde_json::to_string_pretty(collection).unwrap();
     fs::write(path, data).expect("Failed to save collection");
+}
+
+// -- Urusan Environment ---
+
+pub fn load_environment() -> Vec<Environment> {
+    let path = get_storage_path("environment.json");
+    if !path.exists() {
+        return Vec::new();
+    }
+    let data = fs::read_to_string(&path).unwrap_or_default();
+    serde_json::from_str(&data).unwrap_or_else(|_| Vec::new())
+}
+
+pub fn save_environment(envs: &[Environment]) {
+    let path = get_storage_path("environment.json");
+    let data = serde_json::to_string_pretty(envs).unwrap();
+    fs::write(path, data).expect("Failed to save environment");
 }

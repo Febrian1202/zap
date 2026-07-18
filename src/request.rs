@@ -1,5 +1,7 @@
 use crate::cli::HttpMethod;
+use crate::env::substitue_variables;
 use crate::error::ZapError;
+use crate::storage::Environment;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::str::FromStr;
@@ -12,7 +14,10 @@ pub struct ZapRequest {
 }
 
 impl ZapRequest {
-    pub fn send(self) -> Result<reqwest::blocking::Response, ZapError> {
+    pub fn send(
+        self,
+        active_env: Option<&Environment>,
+    ) -> Result<reqwest::blocking::Response, ZapError> {
         let client = Client::new();
 
         let method = match self.method {
@@ -25,10 +30,16 @@ impl ZapRequest {
             HttpMethod::Options => reqwest::Method::OPTIONS,
         };
 
+        // Substitusi URL
+        let resolved_url = substitue_variables(&self.url, active_env);
+
         // Parsing text headers ("Key : Value") jadi reqwest HeaderMap
         let mut header_map = HeaderMap::new();
         for h in self.headers {
-            let parts: Vec<&str> = h.splitn(2, ':').collect();
+            // Substitusi header dulu sebelum di-split
+            let resolved_h = substitue_variables(&h, active_env);
+
+            let parts: Vec<&str> = resolved_h.splitn(2, ':').collect();
             if parts.len() != 2 {
                 return Err(ZapError::InvalidHeader(h));
             }
@@ -42,11 +53,14 @@ impl ZapRequest {
             header_map.insert(key, val);
         }
 
+        // Subtitusi Body (kalau ada)
+        let resolved_body = self.body.map(|b| substitue_variables(&b, active_env));
+
         // Rakit request
-        let mut req_builder = client.request(method, &self.url).headers(header_map);
+        let mut req_builder = client.request(method, &resolved_url).headers(header_map);
 
         // Tambahkan body kalau user masukom flag -d
-        if let Some(body_content) = self.body {
+        if let Some(body_content) = resolved_body {
             req_builder = req_builder.body(body_content);
         }
 
