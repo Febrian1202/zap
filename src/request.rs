@@ -1,5 +1,5 @@
 use crate::cli::HttpMethod;
-use crate::env::substitue_variables;
+use crate::env::substitute_variables;
 use crate::error::ZapError;
 use crate::storage::Environment;
 use reqwest::blocking::Client;
@@ -31,13 +31,13 @@ impl ZapRequest {
         };
 
         // Substitusi URL
-        let resolved_url = substitue_variables(&self.url, active_env);
+        let resolved_url = substitute_variables(&self.url, active_env);
 
         // Parsing text headers ("Key : Value") jadi reqwest HeaderMap
         let mut header_map = HeaderMap::new();
         for h in self.headers {
             // Substitusi header dulu sebelum di-split
-            let resolved_h = substitue_variables(&h, active_env);
+            let resolved_h = substitute_variables(&h, active_env);
 
             let parts: Vec<&str> = resolved_h.splitn(2, ':').collect();
             if parts.len() != 2 {
@@ -54,7 +54,7 @@ impl ZapRequest {
         }
 
         // Subtitusi Body (kalau ada)
-        let resolved_body = self.body.map(|b| substitue_variables(&b, active_env));
+        let resolved_body = self.body.map(|b| substitute_variables(&b, active_env));
 
         // Rakit request
         let mut req_builder = client.request(method, &resolved_url).headers(header_map);
@@ -67,5 +67,54 @@ impl ZapRequest {
         // Kirim request secara blocking
         let response = req_builder.send()?;
         Ok(response)
+    }
+}
+
+// Unit test untuk request.rs
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::HttpMethod;
+
+    // Test ini akan benar-benar nge-hit internet.
+    // Kita pakaikan atribut #[ignore] supaya tidak berjalan otomatis pas `cargo test`,
+    // tapi bisa dijalankan manual pakai `cargo test -- --ignored`
+    #[test]
+    #[ignore]
+    fn test_actual_http_request_success() {
+        let req = ZapRequest {
+            method: HttpMethod::Get,
+            url: "https://jsonplaceholder.typicode.com/todos/1".to_string(),
+            headers: vec!["Accept: application/json".to_string()],
+            body: None,
+        };
+
+        // Pastikan tidak ada environment (None)
+        let response = req.send(None);
+
+        // Cek bahwa response-nya Ok (berhasil)
+        assert!(response.is_ok());
+
+        // Ekstrak response-nya dan cek status code 200
+        let res = response.unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+    }
+
+    // Test untuk memastikan ZapError keluar saat format header salah ketik
+    #[test]
+    fn test_invalid_header_format() {
+        let req = ZapRequest {
+            method: HttpMethod::Get,
+            url: "https://httpbin.org/get".to_string(),
+            // Format header salah, tidak ada titik dua (:)
+            headers: vec!["Accept application/json".to_string()],
+            body: None,
+        };
+
+        // Karena header salah, fungsi send seharusnya return Err() SEBELUM ngirim request
+        let response = req.send(None);
+
+        // Harusnya mengembalikan Error
+        assert!(response.is_err());
     }
 }

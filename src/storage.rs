@@ -82,3 +82,50 @@ pub fn save_environment(envs: &[Environment]) {
     let data = serde_json::to_string_pretty(envs).unwrap();
     fs::write(path, data).expect("Failed to save environment");
 }
+
+// Unit test untuk storage.rs
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_serialize_saved_request() {
+        let req = SavedRequest {
+            method: "POST".to_string(),
+            url: "http://api.com".to_string(),
+            headers: vec!["Content-Type: application/json".to_string()],
+            body: Some("{\"hello\":\"world\"}".to_string()),
+        };
+
+        // Tes apakah struct ini bisa sukses diubah jadi format JSON
+        let json_result = serde_json::to_string(&req);
+        assert!(json_result.is_ok());
+
+        let json_str = json_result.unwrap();
+        // Cek bahwa body dan method-nya ada di dalam JSON string
+        assert!(json_str.contains("\"POST\""));
+        assert!(json_str.contains(r#"\"hello\":\"world\""#));
+    }
+
+    #[test]
+    fn test_deserialize_environment() {
+        // Anggaplah kita baca string ini dari file JSON
+        let mock_json = r#"
+        {
+            "name": "prod",
+            "vars": {
+                "host": "api.prod.com",
+                "apikey": "secret123"
+            }
+        }
+        "#;
+
+        // Coba parsing kembali jadi struct Rust
+        let env_result: Result<Environment, _> = serde_json::from_str(mock_json);
+        assert!(env_result.is_ok());
+
+        let env = env_result.unwrap();
+        assert_eq!(env.name, "prod");
+        assert_eq!(env.vars.get("host").unwrap(), "api.prod.com");
+    }
+}
