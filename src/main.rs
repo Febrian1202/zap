@@ -1,27 +1,26 @@
 mod cli;
-mod env;
-mod error;
-mod request;
-mod response;
-mod storage;
+pub mod core;
+pub mod ui;
 
 use clap::Parser;
 use cli::{Cli, Commands};
-use request::ZapRequest;
+use core::request::ZapRequest;
+use core::response;
+use core::storage;
 use std::process;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Baca argumen dari CLI
     let args = Cli::parse();
 
     match args.command {
-        Commands::Request {
+        Some(Commands::Request {
             method,
             url,
             headers,
             body,
             env,
-        } => {
+        }) => {
             // Eksekusi Request seperti biasa
             let zap_req = ZapRequest {
                 method: method.clone(),
@@ -64,7 +63,7 @@ fn main() {
             }
         }
 
-        Commands::Save { name } => {
+        Some(Commands::Save { name }) => {
             if let Some(last) = storage::load_last_request() {
                 let mut collection = storage::load_collection();
                 collection.insert(name.clone(), last);
@@ -76,7 +75,7 @@ fn main() {
             }
         }
 
-        Commands::List => {
+        Some(Commands::List) => {
             let collection = storage::load_collection();
             if collection.is_empty() {
                 println!("Belum ada request yang disimpan.");
@@ -88,7 +87,7 @@ fn main() {
             }
         }
 
-        Commands::Run { name, env } => {
+        Some(Commands::Run { name, env }) => {
             let collection = storage::load_collection();
             if let Some(saved) = collection.get(&name) {
                 // Konversi format simpanan ke ZapRequest
@@ -143,5 +142,10 @@ fn main() {
                 process::exit(1);
             }
         }
+        None => {
+            ui::run_app()?;
+        }
     }
+
+    Ok(())
 }

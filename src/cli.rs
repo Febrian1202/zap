@@ -15,7 +15,7 @@ pub enum HttpMethod {
 #[command(name = "zap", version, about = "A lightweight CLI HTTP client")]
 pub struct Cli {
     #[command(subcommand)]
-    pub command: Commands,
+    pub command: Option<Commands>,
 }
 
 #[derive(Subcommand, Debug)]

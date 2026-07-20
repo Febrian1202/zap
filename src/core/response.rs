@@ -20,7 +20,7 @@ pub fn print_response(response: Response) {
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .map_or(false, |v| v.contains("application/json"));
+        .is_some_and(|v| v.contains("application/json"));
 
     // Ambil body sebagai string
     let text = response
@@ -29,11 +29,11 @@ pub fn print_response(response: Response) {
 
     if is_json {
         // Coba parse text JSON
-        if let Ok(json_val) = serde_json::from_str::<Value>(&text) {
-            if let Ok(pretty) = serde_json::to_string_pretty(&json_val) {
-                println!("{}", pretty);
-                return;
-            }
+        if let Ok(json_val) = serde_json::from_str::<Value>(&text)
+            && let Ok(pretty) = serde_json::to_string_pretty(&json_val)
+        {
+            println!("{}", pretty);
+            return;
         }
     }
 

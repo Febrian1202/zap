@@ -1,7 +1,7 @@
 use crate::cli::HttpMethod;
-use crate::env::substitute_variables;
-use crate::error::ZapError;
-use crate::storage::Environment;
+use crate::core::env::substitute_variables;
+use crate::core::error::ZapError;
+use crate::core::storage::Environment;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::str::FromStr;
