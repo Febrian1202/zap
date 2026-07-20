@@ -150,8 +150,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let saved_requests: Vec<(String, core::storage::SavedRequest)> =
                 collection.into_iter().collect();
 
+            // Load environment
+            let environments = core::storage::load_environment();
+
             // Oper data ke UI
-            ui::run_app(saved_requests)?;
+            ui::run_app(saved_requests, environments)?;
         }
     }
 

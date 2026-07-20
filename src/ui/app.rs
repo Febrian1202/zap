@@ -1,5 +1,5 @@
 use crate::core::response::ZapResponse;
-use crate::core::storage::SavedRequest;
+use crate::core::storage::{Environment, SavedRequest};
 
 pub enum AppStatus {
     Idle,
@@ -12,7 +12,13 @@ pub enum ActivePanel {
     Response,
 }
 
+pub enum AppMode {
+    Normal,
+    EnvPopUp,
+}
+
 pub struct App {
+    pub mode: AppMode,
     pub should_quit: bool,
     pub selected_index: usize,
 
@@ -22,11 +28,19 @@ pub struct App {
     pub status: AppStatus,
     pub active_panel: ActivePanel,
     pub scroll_position: u16,
+
+    pub environments: Vec<Environment>,
+    pub selected_env_index: Option<usize>,
+    pub popup_scroll_index: usize,
 }
 
 impl App {
-    pub fn new(saved_requests: Vec<(String, SavedRequest)>) -> Self {
+    pub fn new(
+        saved_requests: Vec<(String, SavedRequest)>,
+        environments: Vec<Environment>,
+    ) -> Self {
         Self {
+            mode: AppMode::Normal,
             should_quit: false,
             selected_index: 0,
             saved_requests,
@@ -34,6 +48,29 @@ impl App {
             status: AppStatus::Idle,
             active_panel: ActivePanel::List,
             scroll_position: 0,
+            environments,
+            selected_env_index: None,
+            popup_scroll_index: 0,
+        }
+    }
+
+    // Function helper untuk popup
+    pub fn toggle_env_popup(&mut self) {
+        match self.mode {
+            AppMode::Normal => self.mode = AppMode::EnvPopUp,
+            AppMode::EnvPopUp => self.mode = AppMode::Normal,
+        }
+    }
+
+    pub fn popup_move_up(&mut self) {
+        if self.popup_scroll_index > 0 {
+            self.popup_scroll_index -= 1;
+        }
+    }
+
+    pub fn popup_move_down(&mut self) {
+        if self.popup_scroll_index < self.environments.len() {
+            self.popup_scroll_index += 1;
         }
     }
 
