@@ -1,6 +1,7 @@
 use crate::cli::HttpMethod;
 use crate::core::env::substitute_variables;
 use crate::core::error::ZapError;
+use crate::core::response::ZapResponse;
 use crate::core::storage::Environment;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -14,10 +15,7 @@ pub struct ZapRequest {
 }
 
 impl ZapRequest {
-    pub fn send(
-        self,
-        active_env: Option<&Environment>,
-    ) -> Result<reqwest::blocking::Response, ZapError> {
+    pub fn send(self, active_env: Option<&Environment>) -> Result<ZapResponse, ZapError> {
         let client = Client::new();
 
         let method = match self.method {
@@ -65,8 +63,10 @@ impl ZapRequest {
         }
 
         // Kirim request secara blocking
-        let response = req_builder.send()?;
-        Ok(response)
+        let reqwest_response = req_builder.send()?;
+
+        let zap_response = ZapResponse::from_reqwest(reqwest_response);
+        Ok(zap_response)
     }
 }
 
@@ -97,7 +97,7 @@ mod tests {
 
         // Ekstrak response-nya dan cek status code 200
         let res = response.unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert_eq!(res.status, "200 OK");
     }
 
     // Test untuk memastikan ZapError keluar saat format header salah ketik

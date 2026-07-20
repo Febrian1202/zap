@@ -143,7 +143,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         None => {
-            ui::run_app()?;
+            // Load koleksi request dari storage
+            let collection = core::storage::load_collection();
+
+            // Ubah HashMap menjadi Vec agar mudah diakses berdasarkan indeks
+            let saved_requests: Vec<(String, core::storage::SavedRequest)> =
+                collection.into_iter().collect();
+
+            // Oper data ke UI
+            ui::run_app(saved_requests)?;
         }
     }
 
