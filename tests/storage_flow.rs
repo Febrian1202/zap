@@ -136,6 +136,17 @@ fn tui_names_the_corrupt_file_instead_of_opening() {
     }
 }
 
+#[test]
+fn unknown_method_only_fails_the_request_that_uses_it() {
+    let sandbox = Sandbox::new();
+    let collection =
+        r#"{"aneh":{"method":"TRACE","url":"http://127.0.0.1:1/","headers":[],"body":null}}"#;
+    fs::write(sandbox.data("request.json"), collection).unwrap();
+
+    assert_fails_naming(&sandbox.zap(&["run", "aneh"]), "TRACE");
+    assert!(sandbox.zap(&["list"]).status.success());
+}
+
 /// Batas ukuran file dari `ulimit` membuat penulisan berhenti di tengah jalan,
 /// sama seperti disk penuh.
 #[cfg(unix)]

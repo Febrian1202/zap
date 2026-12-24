@@ -1,14 +1,16 @@
+use crate::core::request::HttpMethod;
+use clap::builder::PossibleValue;
 use clap::{Parser, Subcommand, ValueEnum};
 
-#[derive(ValueEnum, Debug, Clone)]
-pub enum HttpMethod {
-    Get,
-    Post,
-    Put,
-    Delete,
-    Patch,
-    Head,
-    Options,
+// Ditulis manual supaya `core` tidak perlu tahu soal clap.
+impl ValueEnum for HttpMethod {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Self::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(self.as_str()))
+    }
 }
 
 #[derive(Parser, Debug)]

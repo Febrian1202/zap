@@ -10,6 +10,9 @@ pub enum ZapError {
     #[error("Invalid header format (expected Key: Value): {0}")]
     InvalidHeader(String),
 
+    #[error("Method tidak dikenali: {0}")]
+    UnknownMethod(String),
+
     #[error("Folder home tidak ditemukan. Isi ZAP_HOME dengan folder data Zap.")]
     HomeNotFound,
 

@@ -1,6 +1,5 @@
 pub mod app;
 
-use crate::cli::HttpMethod;
 use crate::core::storage::{Environment, SavedRequest};
 use crate::ui::app::ActivePanel;
 use crate::ui::app::AppMode;
@@ -89,51 +88,29 @@ pub fn run_app(
                                 // ENTER hanya berfungsi pada panel list
                                 if let app::ActivePanel::List = app.active_panel {
                                     app.reset_scroll();
-                                    if !app.saved_requests.is_empty() {
-                                        app.status = AppStatus::Loading;
+                                    if let Some((_, saved_req)) =
+                                        app.saved_requests.get(app.selected_index)
+                                    {
+                                        match ZapRequest::try_from(saved_req) {
+                                            Ok(zap_req) => {
+                                                // Cari tahu env mana yang aktif
+                                                let active_env = app
+                                                    .selected_env_index
+                                                    .map(|idx| app.environments[idx].clone());
 
-                                        // Ambil data dari list yang terpilih
-                                        let (_, saved_req) =
-                                            &app.saved_requests[app.selected_index];
+                                                app.status = AppStatus::Loading;
+                                                let tx = tx.clone(); // Gandakan pengirim untuk dilempar ke thread
 
-                                        // Konversi SavedRequest ke ZapRequest
-                                        let method = match saved_req.method.as_str() {
-                                            "GET" => HttpMethod::Get,
-                                            "POST" => HttpMethod::Post,
-                                            "PUT" => HttpMethod::Put,
-                                            "DELETE" => HttpMethod::Delete,
-                                            "PATCH" => HttpMethod::Patch,
-                                            "HEAD" => HttpMethod::Head,
-                                            "OPTIONS" => HttpMethod::Options,
-                                            _ => HttpMethod::Get, // Default ke GET jika tidak dikenali
-                                        };
-
-                                        let zap_req = ZapRequest {
-                                            method,
-                                            url: saved_req.url.clone(),
-                                            headers: saved_req.headers.clone(),
-                                            body: saved_req.body.clone(),
-                                        };
-
-                                        // Cari tahu env mana yang aktif
-                                        let active_env = app
-                                            .selected_env_index
-                                            .map(|idx| app.environments[idx].clone());
-
-                                        let tx = tx.clone(); // Gandakan pengirim untuk dilempar ke thread
-
-                                        // Luncurkan Thread baru untuk eksekusi blocking!
-                                        thread::spawn(move || {
-                                            // Eksekusi fungsi HTTP
-                                            match zap_req.send(active_env.as_ref()) {
-                                                Ok(res) => {
-                                                    let _ = tx.send(Ok(res));
-                                                }
-                                                Err(e) => {
-                                                    let _ = tx.send(Err(e.to_string()));
-                                                }
+                                                // Luncurkan Thread baru untuk eksekusi blocking!
+                                                thread::spawn(move || {
+                                                    let result = zap_req
+                                                        .send(active_env.as_ref())
+                                                        .map_err(|e| e.to_string());
+                                                    let _ = tx.send(result);
+                                                });
                                             }
-                                        });
+                                            Err(e) => app.status = AppStatus::Error(e.to_string()),
+                                        }
                                     }
                                 }
                             }

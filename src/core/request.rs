@@ -1,12 +1,76 @@
-use crate::cli::HttpMethod;
 use crate::core::env::substitute_variables;
 use crate::core::error::ZapError;
 use crate::core::response::ZapResponse;
-use crate::core::storage::Environment;
+use crate::core::storage::{Environment, SavedRequest};
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::str::FromStr;
 
+/// Method HTTP yang didukung Zap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Delete,
+    Patch,
+    Head,
+    Options,
+}
+
+impl HttpMethod {
+    /// Semua method yang didukung, sesuai urutan tampilnya.
+    pub const ALL: [Self; 7] = [
+        Self::Get,
+        Self::Post,
+        Self::Put,
+        Self::Delete,
+        Self::Patch,
+        Self::Head,
+        Self::Options,
+    ];
+
+    /// Nama method seperti yang disimpan di file koleksi, misalnya `GET`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Delete => "DELETE",
+            Self::Patch => "PATCH",
+            Self::Head => "HEAD",
+            Self::Options => "OPTIONS",
+        }
+    }
+}
+
+impl From<HttpMethod> for reqwest::Method {
+    fn from(method: HttpMethod) -> Self {
+        match method {
+            HttpMethod::Get => Self::GET,
+            HttpMethod::Post => Self::POST,
+            HttpMethod::Put => Self::PUT,
+            HttpMethod::Delete => Self::DELETE,
+            HttpMethod::Patch => Self::PATCH,
+            HttpMethod::Head => Self::HEAD,
+            HttpMethod::Options => Self::OPTIONS,
+        }
+    }
+}
+
+impl FromStr for HttpMethod {
+    type Err = ZapError;
+
+    /// Baca nama method tanpa membedakan huruf besar dan kecil.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|method| method.as_str().eq_ignore_ascii_case(name))
+            .ok_or_else(|| ZapError::UnknownMethod(name.to_string()))
+    }
+}
+
+#[derive(Debug)]
 pub struct ZapRequest {
     pub method: HttpMethod,
     pub url: String,
@@ -14,19 +78,23 @@ pub struct ZapRequest {
     pub body: Option<String>,
 }
 
+impl TryFrom<&SavedRequest> for ZapRequest {
+    type Error = ZapError;
+
+    /// Siapkan request tersimpan untuk dikirim. Gagal kalau method-nya tidak dikenal.
+    fn try_from(saved: &SavedRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
+            method: saved.method.parse()?,
+            url: saved.url.clone(),
+            headers: saved.headers.clone(),
+            body: saved.body.clone(),
+        })
+    }
+}
+
 impl ZapRequest {
     pub fn send(self, active_env: Option<&Environment>) -> Result<ZapResponse, ZapError> {
         let client = Client::new();
-
-        let method = match self.method {
-            HttpMethod::Get => reqwest::Method::GET,
-            HttpMethod::Post => reqwest::Method::POST,
-            HttpMethod::Put => reqwest::Method::PUT,
-            HttpMethod::Delete => reqwest::Method::DELETE,
-            HttpMethod::Patch => reqwest::Method::PATCH,
-            HttpMethod::Head => reqwest::Method::HEAD,
-            HttpMethod::Options => reqwest::Method::OPTIONS,
-        };
 
         // Substitusi URL
         let resolved_url = substitute_variables(&self.url, active_env);
@@ -55,7 +123,9 @@ impl ZapRequest {
         let resolved_body = self.body.map(|b| substitute_variables(&b, active_env));
 
         // Rakit request
-        let mut req_builder = client.request(method, &resolved_url).headers(header_map);
+        let mut req_builder = client
+            .request(self.method.into(), &resolved_url)
+            .headers(header_map);
 
         // Tambahkan body kalau user masukom flag -d
         if let Some(body_content) = resolved_body {
@@ -74,7 +144,6 @@ impl ZapRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::HttpMethod;
 
     // Test ini akan benar-benar nge-hit internet.
     // Kita pakaikan atribut #[ignore] supaya tidak berjalan otomatis pas `cargo test`,
@@ -116,5 +185,51 @@ mod tests {
 
         // Harusnya mengembalikan Error
         assert!(response.is_err());
+    }
+
+    fn saved_with_method(method: &str) -> SavedRequest {
+        SavedRequest {
+            method: method.to_string(),
+            url: "http://example.test/".to_string(),
+            headers: vec!["Accept: */*".to_string()],
+            body: Some("isi".to_string()),
+        }
+    }
+
+    #[test]
+    fn saved_request_converts_for_every_supported_method() {
+        for (name, expected) in [
+            ("GET", HttpMethod::Get),
+            ("POST", HttpMethod::Post),
+            ("PUT", HttpMethod::Put),
+            ("DELETE", HttpMethod::Delete),
+            ("PATCH", HttpMethod::Patch),
+            ("HEAD", HttpMethod::Head),
+            ("OPTIONS", HttpMethod::Options),
+            ("get", HttpMethod::Get),
+        ] {
+            let request = ZapRequest::try_from(&saved_with_method(name)).unwrap();
+
+            assert_eq!(request.method, expected);
+            assert_eq!(request.url, "http://example.test/");
+            assert_eq!(request.headers, ["Accept: */*"]);
+            assert_eq!(request.body.as_deref(), Some("isi"));
+        }
+    }
+
+    #[test]
+    fn saved_request_with_unknown_method_is_an_error() {
+        let error = ZapRequest::try_from(&saved_with_method("TRACE")).unwrap_err();
+
+        assert!(matches!(&error, ZapError::UnknownMethod(name) if name == "TRACE"));
+        assert!(error.to_string().contains("TRACE"), "{error}");
+    }
+
+    #[test]
+    fn every_method_keeps_its_name_when_saved_and_sent() {
+        for method in HttpMethod::ALL {
+            assert_eq!(method.as_str().parse::<HttpMethod>().unwrap(), method);
+            assert_eq!(reqwest::Method::from(method).as_str(), method.as_str());
+        }
     }
 }
