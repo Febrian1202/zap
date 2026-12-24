@@ -270,7 +270,7 @@ fn draw_ui(f: &mut ratatui::Frame, app: &mut App) {
 
         for (i, env) in app.environments.iter().enumerate() {
             let text = if app.popup_scroll_index == i + 1 {
-                format! {">> {}", env.name}
+                format!(">> {}", env.name)
             } else {
                 format!("   {}", env.name)
             };
