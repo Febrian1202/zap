@@ -1,1 +1,5 @@
 /target
+
+# Third-party skill without a licence: use locally, do not redistribute
+/.agents/skills/ratatui-tui
+/.claude/skills/ratatui-tui
