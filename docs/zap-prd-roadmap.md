@@ -1,177 +1,273 @@
-# Zap — PRD & Roadmap (TUI Edition)
+# Zap — PRD & Roadmap
 
-**Apa ini:** HTTP client di terminal dengan interface TUI (Text User Interface), alternatif Postman yang ringan — RAM & storage kecil, semua di terminal, nggak perlu Electron.
+**Apa ini:** HTTP client di terminal dengan tampilan dan alur kerja seperti [Posting](https://github.com/darrenburns/posting), tapi secepat aplikasi native. Ditulis dengan Rust, satu binary, tanpa akun cloud.
 
-**Prinsip utama:** Bangun *logic* dulu (kirim request, simpan data) sebagai kode yang teruji dan independen, baru bungkus dengan TUI. Jangan debug "request gagal" dan "layout berantakan" secara bersamaan.
+**Prinsip utama:** logic dulu, tampilan belakangan. Kirim request dan simpan data harus teruji tanpa TUI, supaya "request gagal" dan "layout berantakan" tidak di-debug bersamaan.
 
----
-
-## 1. Problem Statement
-
-Postman berat (RAM & storage besar) untuk kebutuhan yang sebenarnya sederhana: kirim request, lihat response, simpan request yang sering dipakai. Zap menyelesaikan itu dengan interface visual di terminal — tetap ringan, tetap cepat buka, tanpa akun cloud.
-
-## 2. Target User
-
-Kamu sendiri, dulu. Developer yang kerja di terminal dan mau interface yang lebih nyaman dari command satu-satu, tapi tetap jauh lebih ringan dari Postman.
-
-## 3. Non-Goals (PENTING — baca ini kalau mulai tergoda nambah fitur)
-
-Ini yang **sengaja TIDAK dibangun**, minimal sampai v1.0 kepake stabil:
-
-- ❌ Mouse support di TUI (keyboard-only, standar tools TUI kayak `htop`/`lazygit`)
-- ❌ Theming/custom color scheme — pakai palet warna default dulu
-- ❌ Async runtime / concurrency (pakai `reqwest::blocking`, TUI tetap bisa responsif tanpa async di scope ini)
-- ❌ Plugin system / scripting
-- ❌ Cloud sync / team collaboration
-- ❌ GraphQL, WebSocket, gRPC support
-- ❌ Auth flow otomatis (OAuth2 dance, dll) — cukup manual header/token
-- ❌ Split pane yang bisa di-resize manual — layout fixed dulu
-- ❌ Multi-tab / multi-window di dalam TUI
-
-Aturan sederhana: **kalau kamu belum pernah butuh fitur itu minggu ini, jangan desain sistem buat mengakomodasinya "nanti".**
-
-## 4. Success Criteria
-
-1. Kamu beneran berhenti buka Postman karena Zap udah cukup
-2. TUI-nya kerasa responsif dan nggak buggy (state nggak nyangkut, layout nggak berantakan)
-3. Setiap fase selesai dalam waktu wajar karena scope-nya ketat
-4. Kamu paham *kenapa* setiap baris kode ada di sana
+*Dirombak 2026-12-25: arah produk berubah dari "list + popup form" menjadi layar kerja ala Posting.*
 
 ---
 
-## 5. Arsitektur Tingkat Tinggi
+## 1. Masalah
 
-Poin paling penting di project ini: **pisahkan logic dari tampilan**.
+- **Postman** berat di RAM dan storage untuk kebutuhan yang sebenarnya sederhana.
+- **Posting** tampilannya bagus dan alurnya enak, tapi terasa tersendat.
+- **Bruno** mulus, tapi harus keluar dari terminal.
 
-```
-┌─────────────────────────┐
-│   TUI Layer (ratatui)   │  ← cuma urusan render & input
-├─────────────────────────┤
-│   Core Logic (lib)      │  ← request, storage, environment
-│   - tidak tahu apa itu  │     (bisa dites tanpa TUI sama sekali)
-│     "layar" atau "key"  │
-└─────────────────────────┘
-```
+Zap mengisi celahnya: alur kerja Posting, kemulusan Bruno, tetap di terminal.
 
-Kenapa ini penting: kalau logic kirim-request kamu campur langsung dengan kode render TUI, setiap bug jadi susah dilacak — kamu nggak tahu apakah salah di HTTP call atau di rendering. Dengan dipisah, kamu bisa test logic pakai `cargo test` biasa, tanpa perlu jalanin TUI-nya.
+Pengukuran 2026-12-25 di laptop yang sama, terminal 130x38, dengan dua request tersimpan:
 
----
-
-## 6. Roadmap
-
-### 🟢 Fase 0 — Setup (½ hari)
-- `cargo new zap`
-- Tambah dependency inti: `reqwest` (blocking, json), `serde`, `serde_json`
-- Struct kosong `Request` dan `Response`
-
-**Selesai kalau:** project compile, `cargo run` jalan tanpa error.
-
----
-
-### 🟢 Fase 1 — Core logic: kirim request (TANPA UI, 1-3 hari)
-**Tujuan:** logic inti jalan dan teruji, diakses lewat `cargo test` atau `main.rs` sementara yang sangat sederhana (bukan CLI penuh, cukup buat verifikasi manual).
-
-Yang dibangun:
-- Struct `Request { method, url, headers: Vec<(String, String)>, body: Option<String> }`
-- Struct `Response { status, headers, body, duration }`
-- Fungsi `send(request: &Request) -> Result<Response, ZapError>`
-- Beberapa `#[test]` buat mastiin fungsi ini jalan bener (hit endpoint publik kayak httpbin.org)
-
-**Konsep Rust:** struct, `Result<T, E>`, error handling, `Vec`.
-
-**Kenapa belum ada UI sama sekali di fase ini:** karena kalau logic-nya belum benar, TUI di atasnya cuma bakal nampilin bug yang sama dengan tampilan yang lebih membingungkan untuk didebug.
-
-**Selesai kalau:** kamu yakin fungsi `send()` reliable — test pass, dicoba manual ke beberapa endpoint beda.
-
----
-
-### 🟢 Fase 2 — Storage logic (TANPA UI, 2-3 hari)
-**Tujuan:** logic simpan/load data juga solid sebelum disentuh UI.
-
-Yang dibangun:
-- Struct `SavedRequest`, `Environment`
-- Fungsi save/load ke `~/.zap/requests.json` dan `~/.zap/environments.json`
-- Fungsi substitusi variable `{{base_url}}`
-
-**Konsep Rust:** `serde`/`serde_json`, file I/O, `HashMap`, custom error enum.
-
-**Selesai kalau:** kamu bisa manggil fungsi-fungsi ini dari test dan hasilnya konsisten (data ke-save, ke-load balik dengan benar).
-
----
-
-### 🟡 Fase 3 — TUI Shell: layout dasar + navigasi (3-5 hari)
-**Tujuan:** kerangka TUI nyala — bisa dibuka, dinavigasi, ditutup dengan bersih. **Belum ada fungsi kirim request beneran di fase ini.**
-
-Yang dibangun:
-- Setup `ratatui` + `crossterm`
-- Layout dasar 2 panel: kiri = list saved request, kanan = area detail/response (statis dulu, isinya dummy)
-- Event loop: baca keyboard input, render ulang
-- Navigasi dasar: panah atas/bawah buat pilih item di list, `q` buat keluar
-- State management sederhana: satu struct `App` yang nyimpen "lagi di layar mana", "item mana yang dipilih"
-
-**Konsep baru:** event loop, state management, `enum` buat merepresentasikan "mode" (misal `AppMode::List`, `AppMode::Detail`)
-
-**⚠️ Godaan yang harus ditolak:** jangan mulai wiring ke logic HTTP dulu. Fokus TUI-nya bisa nyala, dinavigasi, keluar dengan bersih (nggak ngerusak terminal pas exit).
-
-**Selesai kalau:** kamu bisa buka Zap, navigasi list pakai keyboard, keluar dengan `q`, terminal kembali normal.
-
----
-
-### 🟡 Fase 4 — Hubungkan TUI ke Core Logic (3-5 hari)
-**Tujuan:** TUI dari Fase 3 disambung ke logic dari Fase 1-2. Ini titik di mana Zap jadi tools yang beneran berfungsi penuh.
-
-Yang dibangun:
-- List di panel kiri nampilin `SavedRequest` beneran dari `~/.zap/requests.json`
-- Tekan Enter di salah satu item → kirim request beneran → tampilin `Response` di panel kanan
-- Loading indicator sederhana selagi request diproses (karena blocking call bisa kerasa "freeze" sebentar — kasih pesan "Sending...")
-- Form sederhana buat bikin request baru (input method, url, headers) — bisa mulai dari yang sangat basic (single-line text input)
-
-**Konsep baru:** menghubungkan dua layer (UI dan logic) tanpa nyampur tanggung jawabnya, handling error di level UI (misal network timeout ditampilin sebagai pesan, bukan bikin app crash)
-
-**Selesai kalau:** kamu bisa pilih saved request di TUI, tekan Enter, dan liat response beneran muncul di layar — tanpa keluar dari TUI sama sekali.
-
----
-
-### 🟡 Fase 5 — Environment switching di TUI (2-3 hari)
-**Tujuan:** ganti environment (dev/staging/prod) langsung dari dalam TUI.
-
-Yang dibangun:
-- Panel/popup kecil buat pilih environment aktif
-- Indikator environment aktif di header/status bar
-- Substitusi variable otomatis dipakai pas request dikirim dari TUI
-
-**Checkpoint keputusan:** Setelah fase ini, **berhenti dan evaluasi**. Kalau Fase 0-5 udah cukup buat kebutuhan harian kamu, project ini boleh dianggap "selesai". Fase di bawah ini murni opsional.
-
----
-
-### 🔴 Fase 6 — Quality of life (opsional, pilih yang kepake aja)
-Jangan bangun semuanya sekaligus:
-- Request history panel
-- Response search/filter di dalam body yang panjang (misal JSON gede)
-- Syntax highlighting buat JSON response
-- Export/import saved requests
-- Status bar dengan shortcut hint (kayak di `lazygit`)
-
----
-
-## 7. Aturan Anti Over-Engineering
-
-1. **Logic dulu, UI belakangan** — setiap fitur baru, tulis dan tes logic-nya dulu tanpa TUI, baru sambungkan ke UI.
-2. **YAGNI** — jangan bikin sistem "generic widget" atau "custom layout engine" sendiri. Pakai widget bawaan `ratatui` (List, Paragraph, Block) selama masih cukup.
-3. **Satu fase, satu tujuan** — jangan campur "bikin form input" dengan "bikin environment switcher" di kerjaan yang sama.
-4. **State app sesederhana mungkin** — satu struct `App` yang jelas isinya apa aja, jangan sebar state ke banyak tempat.
-5. **Dependency baru = pertanyaan wajib:** apa saya beneran butuh crate ini?
-
-## 8. Tech Stack Final
-
-| Kebutuhan | Crate | Kenapa |
+| | Posting 2.11.1 | Zap sekarang (release) |
 |---|---|---|
-| HTTP client | `reqwest` (blocking) | Mature, blocking mode = nggak perlu async |
-| Serialize/deserialize | `serde` + `serde_json` | Standard di ekosistem Rust |
-| TUI framework | `ratatui` | Paling populer & aktif maintained untuk TUI Rust |
-| Terminal backend | `crossterm` | Dipakai `ratatui`, cross-platform |
-| Resolve home dir | `dirs` | Untuk path `~/.zap/` cross-platform |
+| Waktu buka (median) | 2.090 ms | 8 ms |
+| Respons tombol (median) | 28,4 ms | 0,6 ms |
+| Memori | 69 MB | 3 MB |
 
-Total dependency inti sampai Fase 5: **5 crate**. Kalau kamu nambah lebih dari 8-10 crate sebelum Fase 5 selesai, itu sinyal over-engineering.
+Zap saat ini jauh lebih sederhana daripada Posting, jadi angkanya wajar naik. Batas atasnya ada di bagian 4.
 
-**Catatan soal `clap`:** karena interface utama sekarang TUI, `clap` jadi opsional — cuma dipakai kalau kamu mau tambah sedikit command-line flag di luar TUI (misal `zap --version` atau shortcut `zap run <nama>` tanpa buka TUI penuh). Nggak wajib ada dari awal.
+## 2. Target pengguna
+
+Kamu sendiri, dulu. Developer yang kerja di terminal, mengetes API sambil ngoding, dan ingin mengedit lalu mengirim request tanpa pindah aplikasi.
+
+## 3. Non-goals
+
+Sengaja tidak dibangun, walaupun Posting punya sebagian:
+
+- ❌ Script sebelum/sesudah request, dan sistem plugin
+- ❌ Tema yang bisa diganti; satu palet yang memakai warna terminal
+- ❌ Impor OpenAPI dan Postman
+- ❌ Memantau perubahan file secara otomatis
+- ❌ Dukungan mouse
+- ❌ Panel yang bisa di-resize manual, dan membuka beberapa request sekaligus
+- ❌ Async runtime. Request jalan di worker thread, jadi UI tidak ikut menunggu
+- ❌ GraphQL, WebSocket, gRPC
+- ❌ Auth otomatis seperti OAuth2. Basic dan Bearer manual **termasuk** cakupan
+- ❌ Cloud sync dan kolaborasi tim
+
+Aturannya tetap: **kalau kamu belum butuh fitur itu minggu ini, jangan desain sistem untuk mengakomodasinya "nanti".**
+
+## 4. Kriteria sukses
+
+1. Kamu berhenti membuka Bruno, Posting, dan Postman untuk kerja harian.
+2. Zap terasa mulus, dan itu diukur pada build release:
+
+   | Ukuran | Batas |
+   |---|---|
+   | Waktu buka dengan 100 request tersimpan | di bawah 50 ms |
+   | Respons tombol saat mengetik atau pindah fokus (p95) | di bawah 5 ms |
+   | Scroll response 1 MB (p95) | di bawah 16 ms |
+   | Memori saat diam | di bawah 20 MB |
+
+3. UI tetap menerima tombol selama request berjalan.
+4. Tidak ada data yang hilang diam-diam: file rusak, gagal simpan, dan editan yang belum disimpan selalu diberitahukan.
+5. Kamu paham *kenapa* setiap baris kode ada di sana.
+
+---
+
+## 5. Pengalaman pengguna
+
+### 5.1 Layar utama
+
+```
+  POST ▾   {{host}}/api/login                                         Kirim
+╭─ Collection ─────────╮╭─ Request · login * ──────────────────────────────────╮
+│   buat-user     POST ││  Headers  [Body]  Query  Auth                        │
+│   daftar-user    GET ││                                                      │
+│ > login         POST ││  {                                                   │
+│   profil         GET ││    "user": "budi",                                   │
+│                      ││    "sandi": "{{sandi}}"                              │
+│                      ││  }                                                   │
+│                      │╰──────────────────────────────────────────────────────╯
+│                      │╭─ Response · 200 OK · 145 ms ─────────────────────────╮
+│                      ││  [Body]  Headers                                     │
+│                      ││  {                                                   │
+│                      ││    "token": "eyJhbGciOi..."                          │
+│                      ││  }                                                   │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ Env: dev         ^J kirim  ^S simpan  ^N baru  ^E env  Tab pindah  ^C keluar
+```
+
+- **URL bar:** method, URL, dan status kirim.
+- **Collection:** request tersimpan, urut nama.
+- **Request:** semua bagian request diedit langsung di sini, bukan lewat popup.
+- **Response:** status, durasi, dan isi response terakhir.
+- **Status bar:** environment aktif, tombol yang berlaku untuk fokus saat ini, dan pesan singkat.
+
+Tab dan fokus harus bisa dikenali tanpa mengandalkan warna saja.
+
+Istilah HTTP dan nama panel memakai bahasa Inggris (Headers, Body, Response). Aksi, pesan, dan judul popup memakai bahasa Indonesia.
+
+Wireframe semua layar: [`docs/wireframes/zap-layar-kerja.png`](wireframes/zap-layar-kerja.png).
+
+### 5.2 Alur kerja utama
+
+1. Buka Zap. Fokus langsung di URL bar.
+2. Ketik URL, pilih method, isi header, body, query, atau auth bila perlu.
+3. `Ctrl+J` mengirim **apa yang tampil di layar**, tersimpan atau belum.
+4. Baca response, ubah request, kirim lagi.
+5. `Ctrl+S` menyimpan. Request yang belum bernama meminta nama dulu.
+
+### 5.3 Tombol
+
+| Tombol | Aksi |
+|---|---|
+| `Ctrl+J` | Kirim request. Enter di URL bar juga mengirim |
+| `Ctrl+S` | Simpan |
+| `Ctrl+N` | Request baru |
+| `Ctrl+T` | Pilih method |
+| `Ctrl+E` | Pilih environment |
+| `Tab` / `Shift+Tab` | Pindah fokus antar bagian |
+| `h` / `l` atau kiri / kanan | Ganti tab, saat fokus di baris tab |
+| `j` / `k` atau panah | Bergerak di list dan response |
+| `Enter` | Buka request, saat fokus di Collection |
+| `d` | Hapus request, saat fokus di Collection, dengan konfirmasi |
+| `r` | Ganti nama request, saat fokus di Collection |
+| `Ctrl+D` | Hapus baris, saat fokus di daftar header atau query |
+| `y` | Salin isi tab response yang aktif |
+| `Esc` | Tutup popup, atau berhenti menunggu request yang sedang berjalan |
+| `Ctrl+C` | Keluar |
+
+Tombol huruf tanpa `Ctrl` hanya berlaku kalau fokus tidak di isian teks. Semua karakter harus bisa diketik di URL, header, body, query, dan auth.
+
+### 5.4 Editan yang belum disimpan
+
+Request yang berubah ditandai `*`. Pindah request, membuat request baru, atau keluar saat ada perubahan memunculkan pilihan: simpan, buang, atau batal.
+
+### 5.5 Terminal kecil
+
+Harus nyaman di 80x24. Di bawah itu Collection disembunyikan, dan hanya panel yang sedang fokus yang ditampilkan penuh. Di bawah 60x15 cukup tampilkan pesan bahwa terminal terlalu kecil.
+
+---
+
+## 6. Kebutuhan fungsional
+
+### Request
+- Method: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS. Method yang tidak dikenal adalah error.
+- Header dan query berupa daftar nama dan nilai, bisa ditambah, diedit, dan dihapus. Nama yang sama boleh muncul lebih dari sekali.
+- Body teks multi-baris. JSON yang tidak valid diberi peringatan, tapi tetap bisa dikirim.
+- Auth: tanpa auth, Basic, atau Bearer.
+- Redirect diikuti, dan batas waktunya 30 detik.
+
+### Environment
+- `{{variabel}}` berlaku di URL, header, query, body, dan auth.
+- Variabel yang tidak ditemukan membatalkan pengiriman, dengan pesan yang menyebut namanya.
+
+### Response
+- Status, durasi sampai body selesai dibaca, header (termasuk yang ganda), dan body.
+- JSON dirapikan. Baris panjang dibungkus.
+- Hanya response dari pengiriman terakhir yang tampil. Response yang terlambat dari request lama diabaikan.
+- Error jaringan tampil sebagai pesan yang bisa dimengerti di panel Response.
+
+### Penyimpanan
+- Data ada di `~/.zap/` (`request.json`, `environment.json`, `history.json`), atau di folder yang ditentukan `ZAP_HOME`.
+- File lama tetap terbaca setelah query dan auth ditambahkan.
+- File rusak tidak pernah ditimpa. Kegagalan menulis tidak merusak file lama.
+- Isi file berupa teks biasa, termasuk token. Dokumentasi menyarankan menyimpan rahasia di environment, bukan langsung di request.
+
+### CLI
+`zap req`, `save`, `list`, dan `run` tetap bekerja dengan data yang sama. `zap` tanpa perintah membuka TUI.
+
+---
+
+## 7. Arsitektur
+
+```
+┌──────────────────────────┐
+│   src/ui  (ratatui)      │  state layar, input, gambar
+├──────────────────────────┤
+│   src/core               │  request, response, storage, environment
+│   tidak tahu soal layar  │  dites dengan cargo test biasa
+└──────────────────────────┘
+```
+
+- `core` tidak mengimpor `ratatui`, `crossterm`, `ui`, atau `cli`.
+- Event loop berjalan sinkron. Request dikirim di worker thread, dan hasilnya kembali lewat channel dengan nomor urut, supaya response lama bisa dikenali.
+- Layar hanya digambar ulang kalau ada yang berubah, bukan terus-menerus.
+- Request yang diedit adalah salinan kerja (draft) yang terpisah dari data tersimpan.
+- `reqwest::blocking` tidak bisa dibatalkan di tengah jalan. `Esc` berarti berhenti menunggu dan mengabaikan hasilnya.
+
+Posting hanya dijadikan acuan tata letak dan alur. Kodenya tidak disalin.
+
+---
+
+## 8. Roadmap
+
+### ✅ Fase 0-5 — Fondasi (selesai Juli 2026)
+Kirim request, simpan dan muat data, substitusi environment, perintah CLI, TUI dua panel, dan pemilih environment. Form request baru dari Fase 4 belum sempat dibuat, dan digantikan oleh Fase 7.
+
+### Fase 6 — Kokohkan fondasi
+**Tujuan:** yang sudah ada bisa dipercaya sebelum layar baru dibangun di atasnya.
+
+- Storage aman, `ZAP_HOME`, dan error tanpa panic
+- Satu jalur dari request tersimpan ke pengiriman, dipakai CLI dan TUI
+- Durasi asli, variabel tidak ditemukan jadi error, response lama diabaikan
+- Terminal pulih saat crash
+- Gambar ulang hanya saat ada perubahan
+
+**Selesai kalau:** semua kebutuhan Environment, Response, dan Penyimpanan di bagian 6 terpenuhi untuk fitur yang sudah ada.
+
+### Fase 7 — Layar kerja ala Posting
+**Tujuan:** membuat, mengedit, mengirim, dan menyimpan request tanpa keluar dari satu layar.
+
+Urutannya, dan setiap langkah harus sudah bisa dipakai:
+1. Tata letak baru: URL bar, Collection, Request, Response, status bar. Request tersimpan tampil dan bisa dikirim.
+2. Edit URL dan method, lalu kirim draft.
+3. Simpan, request baru, tanda `*`, dan perlindungan editan yang belum disimpan.
+4. Tab Headers dan Query.
+5. Tab Body dengan editor multi-baris.
+6. Tab Auth: Basic dan Bearer.
+7. Tab response Body dan Headers, dan salin ke clipboard.
+8. Hapus dan ganti nama request.
+9. Terminal kecil, dan pengukuran terhadap batas di bagian 4.
+
+**Selesai kalau:** alur di bagian 5.2 bisa dijalankan penuh untuk POST berisi JSON dengan Bearer token, dan semua batas di bagian 4 terpenuhi.
+
+### 🛑 Checkpoint
+Pakai Zap beberapa hari untuk kerja beneran. Catat setiap kali terpaksa membuka Bruno atau Posting, dan alasannya. Kalau tidak pernah, project ini boleh dianggap selesai.
+
+### Fase 8 — Pilihan setelah checkpoint
+Ambil hanya yang catatannya membuktikan perlu:
+- Mode lompat (`Ctrl+O`) ke bagian mana pun
+- Command palette (`Ctrl+P`) dan cari request
+- Riwayat request
+- Cari teks di response, dan warna sintaks JSON
+- Tab Cookies
+- Salin sebagai curl, dan tempel curl ke URL bar
+- Buka body di `$EDITOR`
+- Pelengkap otomatis nama `{{variabel}}`
+- Folder di dalam koleksi
+- Body form (`x-www-form-urlencoded`)
+
+---
+
+## 9. Aturan anti over-engineering
+
+1. **Logic dulu, UI belakangan.** Tulis dan tes logic tanpa TUI, baru sambungkan.
+2. **YAGNI.** Pakai widget bawaan Ratatui selama cukup. Jangan buat "generic widget" atau layout engine sendiri.
+3. **Satu langkah, satu tujuan.** Langkah di Fase 7 tidak digabung dalam satu pengerjaan.
+4. **State sesederhana mungkin.** Satu `App` sebagai pemilik state, dan boleh dipecah menjadi beberapa struct per panel.
+5. **Mirip Posting bukan alasan.** "Posting punya ini" tidak cukup untuk menambah fitur di luar Fase 7.
+6. **Dependency baru wajib dijawab:** apa memang butuh crate ini?
+
+## 10. Tech stack
+
+| Kebutuhan | Crate | Catatan |
+|---|---|---|
+| HTTP | `reqwest` (blocking) | Basic dan Bearer sudah bawaan |
+| Data | `serde`, `serde_json` | |
+| TUI | `ratatui`, `crossterm` | |
+| Editor body | `ratatui-textarea` | Baru di Fase 7. Dari tim Ratatui, versi 0.9 cocok dengan Ratatui 0.30 |
+| Error | `thiserror` | Baru di Fase 6 |
+| Folder home | `dirs` | |
+| Argumen CLI | `clap` | |
+| Test | `tempfile` | Hanya dev-dependency, baru di Fase 6 |
+
+Clipboard memakai alat bawaan sistem (`wl-copy`, `xclip`, `xsel`, `pbcopy`, `clip`), tanpa crate tambahan.
+
+## 11. Dokumen terkait
+
+- `docs/tickets/`: pecahan pekerjaan dari roadmap ini.
+- `docs/zap-development-rules.md`: aturan testing, error, dan gaya kode.
+- `docs/zap-folder-structure.md`: aturan struktur folder.
+- `docs/zap-phase-6-plans.md`: rencana lama, ditulis sebelum perombakan ini. Tab response dan clipboard-nya sekarang masuk Fase 7, dan PRD ini yang berlaku kalau keduanya berbeda.
