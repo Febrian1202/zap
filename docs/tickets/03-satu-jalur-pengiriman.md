@@ -1,6 +1,6 @@
 # 03: Satu jalur dari request tersimpan ke pengiriman
 
-**What to build:** Request tersimpan berperilaku sama saat dijalankan dari CLI dan TUI. Ini prefactor supaya form request baru tidak menambah salinan konversi yang ketiga.
+**What to build:** Request tersimpan berperilaku sama saat dijalankan dari CLI dan TUI. Ini prefactor supaya layar kerja baru tidak menambah salinan konversi yang ketiga.
 
 **Blocked by:** [01: Pemeriksaan kode hijau lagi](01-quality-gate-hijau.md)
 

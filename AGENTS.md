@@ -17,7 +17,7 @@ This file contains high-signal guidelines to help coding agents navigate the Zap
 - **Dev/Testing:** `tempfile` (added by ticket 02)
 
 ## Directory Structure
-Roadmap phases 0-5 are implemented, except the new-request form from phase 4. Remaining work is in `docs/tickets/`.
+Roadmap phases 0-5 are implemented. Phases 6-7 replace the two-panel TUI with a Posting-style workspace. Remaining work is in `docs/tickets/`, and the target screens are in `docs/wireframes/`.
 - `src/core/`: requests, responses, storage, environments, `ZapError`.
 - `src/ui/`: app state, event loop, and drawing.
 - `src/cli.rs`, `src/main.rs`: command-line arguments and entry point.

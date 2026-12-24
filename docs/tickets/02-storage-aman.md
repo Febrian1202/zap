@@ -13,4 +13,5 @@
 - [ ] Tidak ada `unwrap` atau `expect` di kode storage selain test; kegagalan dikembalikan sebagai `ZapError` yang memakai `thiserror`
 - [ ] `ZAP_HOME` menentukan folder data; tanpa variabel itu tetap memakai `~/.zap`
 - [ ] Ada test simpan-lalu-baca, file rusak, dan file tidak ada, semuanya di folder sementara
-- [ ] Nama file yang dipakai sekarang (`request.json`, `environment.json`) dipertahankan, dan dokumen di `docs/` disamakan dengannya
+- [ ] Nama file yang dipakai sekarang (`request.json`, `environment.json`, `history.json`) dipertahankan, dan dokumen di `docs/` disamakan dengannya
+- [ ] Catatan di `AGENTS.md` bahwa `ZAP_HOME` belum berfungsi dihapus
