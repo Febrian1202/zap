@@ -1,16 +1,22 @@
+use crate::core::error::ZapError;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct ZapResponse {
     pub status: String,
     pub headers: HashMap<String, String>,
     pub body: String,
-    pub duration: u64,
+    /// Waktu dari mulai kirim sampai body selesai dibaca.
+    pub duration: Duration,
 }
 
 impl ZapResponse {
-    // Fungsi untuk mengubah reqwest response menjadi ZapResponse
-    pub fn from_reqwest(response: reqwest::blocking::Response) -> Self {
+    /// Baca response sampai body-nya habis. `started` adalah saat request mulai dikirim.
+    pub fn from_reqwest(
+        response: reqwest::blocking::Response,
+        started: Instant,
+    ) -> Result<Self, ZapError> {
         let status = response.status().to_string();
 
         let mut headers = HashMap::new();
@@ -26,9 +32,8 @@ impl ZapResponse {
             .get("content-type")
             .is_some_and(|v| v.contains("application/json"));
 
-        let raw_text = response
-            .text()
-            .unwrap_or_else(|_| "[Failed to read body".to_string());
+        let raw_text = response.text().map_err(ZapError::ReadBody)?;
+        let duration = started.elapsed();
 
         let body = if is_json
             && let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&raw_text)
@@ -39,17 +44,18 @@ impl ZapResponse {
             raw_text
         };
 
-        Self {
+        Ok(Self {
             status,
             headers,
             body,
-            duration: 0,
-        }
+            duration,
+        })
     }
 }
 
 pub fn print_response(response: ZapResponse) {
     println!("Status: {}", response.status);
+    println!("Durasi: {} ms", response.duration.as_millis());
     println!("\n--- Headers ---");
 
     for (key, value) in response.headers {

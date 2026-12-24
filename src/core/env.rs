@@ -1,24 +1,46 @@
+use crate::core::error::ZapError;
 use crate::core::storage::Environment;
 
-// Mengganti pola {{key}} di dalam string `input` dengan nilai dari `env`
-pub fn substitute_variables(input: &str, env: Option<&Environment>) -> String {
-    let mut result = input.to_string();
+/// Ganti setiap `{{nama}}` di `input` dengan nilainya di `env`.
+///
+/// Variabel yang tidak ada, atau dipakai tanpa environment, menghasilkan error
+/// yang menyebut namanya. Nilai hasil penggantian tidak diproses lagi.
+pub fn substitute_variables(input: &str, env: Option<&Environment>) -> Result<String, ZapError> {
+    let mut result = String::with_capacity(input.len());
+    let mut rest = input;
 
-    // Kalau nggak ada environment yang aktif, biarkan string aslinnya
-    if let Some(environment) = env {
-        // Iterasi semua variable di dalam environment ini
-        for (key, value) in &environment.vars {
-            // Kita cari pola "{{key}}"
-            let placeholder = format!("{{{{{}}}}}", key);
-
-            // Kita replace semua kemunculan placeholder dengan valuenya
-            result = result.replace(&placeholder, value);
+    while let Some((before, after)) = rest.split_once("}}") {
+        // Ambil `{{` yang terdekat, supaya `{{{nama}}}` tetap terbaca sebagai `{{nama}}`.
+        match before.rsplit_once("{{") {
+            Some((text, name)) if !name.is_empty() => {
+                result.push_str(text);
+                result.push_str(lookup(name, env)?);
+                rest = after;
+            }
+            _ => {
+                // `}}` tanpa pasangan. Maju satu karakter saja, karena `}` berikutnya
+                // masih teks biasa.
+                result.push_str(before);
+                result.push('}');
+                rest = &rest[before.len() + 1..];
+            }
         }
     }
-    result
+
+    result.push_str(rest);
+    Ok(result)
 }
 
-// Tambahkan ini di bagian BAWAH file src/env.rs
+fn lookup<'a>(name: &str, env: Option<&'a Environment>) -> Result<&'a str, ZapError> {
+    let env = env.ok_or_else(|| ZapError::EnvironmentNotSelected(name.to_string()))?;
+    env.vars
+        .get(name)
+        .map(String::as_str)
+        .ok_or_else(|| ZapError::UnknownVariable {
+            name: name.to_string(),
+            environment: env.name.clone(),
+        })
+}
 
 #[cfg(test)]
 mod tests {
@@ -38,39 +60,75 @@ mod tests {
     }
 
     #[test]
-    fn test_substitute_single_variable() {
+    fn known_variables_are_replaced() {
         let env = create_mock_env();
-        let input = "Authorization: Bearer {{token}}";
-        let result = substitute_variables(input, Some(&env));
 
-        assert_eq!(result, "Authorization: Bearer 12345");
+        for (input, expected) in [
+            (
+                "Authorization: Bearer {{token}}",
+                "Authorization: Bearer 12345",
+            ),
+            (
+                "{{host}}/api/data?token={{token}}",
+                "http://localhost:3000/api/data?token=12345",
+            ),
+            // Kurung kurawal JSON boleh menempel pada variabel.
+            (r#"{"data":{"id":{{token}}}}"#, r#"{"data":{"id":12345}}"#),
+            ("{{{token}}}", "{12345}"),
+        ] {
+            assert_eq!(substitute_variables(input, Some(&env)).unwrap(), expected);
+        }
     }
 
     #[test]
-    fn test_substitute_multiple_variables() {
-        let env = create_mock_env();
-        let input = "{{host}}/api/data?token={{token}}";
-        let result = substitute_variables(input, Some(&env));
-
-        assert_eq!(result, "http://localhost:3000/api/data?token=12345");
+    fn text_without_variables_is_unchanged() {
+        for input in [
+            "",
+            "http://api.com/",
+            r#"{"a":{"b":{}}}"#,
+            "{{",
+            "a }} b",
+            "{{}}",
+        ] {
+            assert_eq!(substitute_variables(input, None).unwrap(), input);
+        }
     }
 
     #[test]
-    fn test_no_environment_provided() {
-        // Kalau env-nya None, string aslinya gak boleh berubah
-        let input = "{{host}}/api";
-        let result = substitute_variables(input, None);
+    fn unknown_variable_is_an_error_naming_it_and_the_environment() {
+        let env = create_mock_env();
 
-        assert_eq!(result, "{{host}}/api");
+        let error = substitute_variables("{{host}}/{{tokne}}", Some(&env)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "{{tokne}} tidak ada di environment test_env, request tidak dikirim"
+        );
     }
 
     #[test]
-    fn test_variable_not_found_in_env() {
-        let env = create_mock_env();
-        // {{unknown}} gak ada di mock_env kita, harusnya string aslinya tetep utuh
-        let input = "http://api.com/{{unknown}}";
-        let result = substitute_variables(input, Some(&env));
+    fn variable_without_environment_is_an_error_naming_it() {
+        let error = substitute_variables("{{host}}/api", None).unwrap_err();
 
-        assert_eq!(result, "http://api.com/{{unknown}}");
+        assert_eq!(
+            error.to_string(),
+            "{{host}} butuh environment, request tidak dikirim"
+        );
+    }
+
+    #[test]
+    fn placeholder_inside_a_value_is_not_expanded_again() {
+        let env = Environment {
+            name: "test_env".to_string(),
+            vars: HashMap::from([
+                ("a".to_string(), "{{b}}".to_string()),
+                ("b".to_string(), "{{a}}".to_string()),
+            ]),
+        };
+
+        assert_eq!(
+            substitute_variables("{{a}} {{b}}", Some(&env)).unwrap(),
+            "{{b}} {{a}}"
+        );
     }
 }

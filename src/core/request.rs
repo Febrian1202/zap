@@ -5,6 +5,7 @@ use crate::core::storage::{Environment, SavedRequest};
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::str::FromStr;
+use std::time::Instant;
 
 /// Method HTTP yang didukung Zap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,13 +98,13 @@ impl ZapRequest {
         let client = Client::new();
 
         // Substitusi URL
-        let resolved_url = substitute_variables(&self.url, active_env);
+        let resolved_url = substitute_variables(&self.url, active_env)?;
 
         // Parsing text headers ("Key : Value") jadi reqwest HeaderMap
         let mut header_map = HeaderMap::new();
         for h in self.headers {
             // Substitusi header dulu sebelum di-split
-            let resolved_h = substitute_variables(&h, active_env);
+            let resolved_h = substitute_variables(&h, active_env)?;
 
             let parts: Vec<&str> = resolved_h.splitn(2, ':').collect();
             if parts.len() != 2 {
@@ -120,7 +121,10 @@ impl ZapRequest {
         }
 
         // Subtitusi Body (kalau ada)
-        let resolved_body = self.body.map(|b| substitute_variables(&b, active_env));
+        let resolved_body = self
+            .body
+            .map(|b| substitute_variables(&b, active_env))
+            .transpose()?;
 
         // Rakit request
         let mut req_builder = client
@@ -133,10 +137,8 @@ impl ZapRequest {
         }
 
         // Kirim request secara blocking
-        let reqwest_response = req_builder.send()?;
-
-        let zap_response = ZapResponse::from_reqwest(reqwest_response);
-        Ok(zap_response)
+        let started = Instant::now();
+        ZapResponse::from_reqwest(req_builder.send()?, started)
     }
 }
 
@@ -144,6 +146,12 @@ impl ZapRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::Duration;
 
     // Test ini akan benar-benar nge-hit internet.
     // Kita pakaikan atribut #[ignore] supaya tidak berjalan otomatis pas `cargo test`,
@@ -231,5 +239,82 @@ mod tests {
             assert_eq!(method.as_str().parse::<HttpMethod>().unwrap(), method);
             assert_eq!(reqwest::Method::from(method).as_str(), method.as_str());
         }
+    }
+
+    /// Server lokal untuk satu request: kirim `head`, tunggu `pause`, lalu kirim `rest`.
+    fn serve_once(head: &'static str, pause: Duration, rest: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            stream.write_all(head.as_bytes()).unwrap();
+            thread::sleep(pause);
+            stream.write_all(rest.as_bytes()).unwrap();
+        });
+        url
+    }
+
+    fn get(url: &str) -> ZapRequest {
+        ZapRequest {
+            method: HttpMethod::Get,
+            url: url.to_string(),
+            headers: vec![],
+            body: None,
+        }
+    }
+
+    #[test]
+    fn duration_includes_reading_the_body() {
+        let pause = Duration::from_millis(150);
+        let url = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nha",
+            pause,
+            "lo",
+        );
+
+        let response = get(&url).send(None).unwrap();
+
+        assert_eq!(response.body, "halo");
+        assert!(response.duration >= pause, "{:?}", response.duration);
+    }
+
+    #[test]
+    fn body_that_ends_too_early_is_an_error() {
+        let url = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nha",
+            Duration::ZERO,
+            "",
+        );
+
+        let error = get(&url).send(None).unwrap_err();
+
+        assert!(matches!(error, ZapError::ReadBody(_)), "{error}");
+    }
+
+    #[test]
+    fn unknown_variable_anywhere_stops_the_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let connected = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&connected);
+        // Koneksi langsung ditutup, supaya kegagalan test ini tidak menunggu timeout.
+        thread::spawn(move || {
+            for _stream in listener.incoming() {
+                seen.store(true, Ordering::SeqCst);
+            }
+        });
+
+        let mut in_header = get(&url);
+        in_header.headers = vec!["X-Trace: {{salah}}".to_string()];
+        let mut in_body = get(&url);
+        in_body.body = Some("{{salah}}".to_string());
+
+        for request in [get(&format!("{url}{{{{salah}}}}")), in_header, in_body] {
+            let error = request.send(None).unwrap_err();
+            assert!(error.to_string().contains("{{salah}}"), "{error}");
+        }
+
+        assert!(!connected.load(Ordering::SeqCst), "request tetap dikirim");
     }
 }

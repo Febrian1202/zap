@@ -41,16 +41,8 @@ pub fn run_app(
     // Event loop utama
     loop {
         // Cek apakah ada balasan dari kotak surat (Thread) tanpa menunggu (non-blocking)
-        if let Ok(result) = rx.try_recv() {
-            match result {
-                Ok(response) => {
-                    app.active_response = Some(response);
-                    app.status = AppStatus::Idle;
-                }
-                Err(err_msg) => {
-                    app.status = AppStatus::Error(err_msg);
-                }
-            }
+        if let Ok((id, result)) = rx.try_recv() {
+            app.finish_request(id, result);
         }
 
         // Render UI
@@ -91,14 +83,15 @@ pub fn run_app(
                                     if let Some((_, saved_req)) =
                                         app.saved_requests.get(app.selected_index)
                                     {
-                                        match ZapRequest::try_from(saved_req) {
+                                        let request = ZapRequest::try_from(saved_req);
+                                        let id = app.begin_request();
+                                        match request {
                                             Ok(zap_req) => {
                                                 // Cari tahu env mana yang aktif
                                                 let active_env = app
                                                     .selected_env_index
                                                     .map(|idx| app.environments[idx].clone());
 
-                                                app.status = AppStatus::Loading;
                                                 let tx = tx.clone(); // Gandakan pengirim untuk dilempar ke thread
 
                                                 // Luncurkan Thread baru untuk eksekusi blocking!
@@ -106,14 +99,15 @@ pub fn run_app(
                                                     let result = zap_req
                                                         .send(active_env.as_ref())
                                                         .map_err(|e| e.to_string());
-                                                    let _ = tx.send(result);
+                                                    let _ = tx.send((id, result));
                                                 });
                                             }
-                                            Err(e) => app.status = AppStatus::Error(e.to_string()),
+                                            Err(e) => app.finish_request(id, Err(e.to_string())),
                                         }
                                     }
                                 }
                             }
+                            KeyCode::Esc => app.stop_waiting(),
                             KeyCode::Char('e') => app.toggle_env_popup(),
                             _ => {}
                         }
@@ -205,14 +199,16 @@ fn draw_ui(f: &mut ratatui::Frame, app: &mut App) {
 
     // Panel Kanan: Area Detail/Response (Dummy)
     let detail_text = match &app.status {
-        AppStatus::Loading => "MENGIRIM REQUEST... HARAP TUNGGU...".to_string(),
+        AppStatus::Loading => "MENGIRIM REQUEST... (Esc: berhenti menunggu)".to_string(),
         AppStatus::Error(e) => format!("ERROR:\n{}", e),
         AppStatus::Idle => {
             // Jika ada response, tampilkan. Jika tidak. tampilkan panduan.
             if let Some(res) = &app.active_response {
                 format!(
                     "STATUS: {}\nDURASI: {} ms\nBODY: \n{}",
-                    res.status, res.duration, res.body
+                    res.status,
+                    res.duration.as_millis(),
+                    res.body
                 )
             } else {
                 "Pilih request di kiri lalu tekan ENTER untuk mengirim request".to_string()

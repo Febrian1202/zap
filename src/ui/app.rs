@@ -26,6 +26,8 @@ pub struct App {
     pub saved_requests: Vec<(String, SavedRequest)>,
     pub active_response: Option<ZapResponse>,
     pub status: AppStatus,
+    // Nomor pengiriman terakhir. Hasil dengan nomor lain sudah basi.
+    request_id: u64,
     pub active_panel: ActivePanel,
     pub scroll_position: u16,
 
@@ -46,11 +48,42 @@ impl App {
             saved_requests,
             active_response: None,
             status: AppStatus::Idle,
+            request_id: 0,
             active_panel: ActivePanel::List,
             scroll_position: 0,
             environments,
             selected_env_index: None,
             popup_scroll_index: 0,
+        }
+    }
+
+    // Mulai pengiriman baru. Hasil pengiriman sebelumnya tidak berlaku lagi.
+    pub fn begin_request(&mut self) -> u64 {
+        self.request_id += 1;
+        self.active_response = None;
+        self.status = AppStatus::Loading;
+        self.request_id
+    }
+
+    // Tampilkan hasil, kecuali kalau bukan dari pengiriman terakhir.
+    pub fn finish_request(&mut self, id: u64, result: Result<ZapResponse, String>) {
+        if id != self.request_id {
+            return;
+        }
+        match result {
+            Ok(response) => {
+                self.active_response = Some(response);
+                self.status = AppStatus::Idle;
+            }
+            Err(message) => self.status = AppStatus::Error(message),
+        }
+    }
+
+    // Request-nya sendiri tetap berjalan di thread, tapi hasilnya akan diabaikan.
+    pub fn stop_waiting(&mut self) {
+        if let AppStatus::Loading = self.status {
+            self.request_id += 1;
+            self.status = AppStatus::Idle;
         }
     }
 

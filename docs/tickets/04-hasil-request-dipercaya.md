@@ -6,11 +6,11 @@
 
 **Blocked by:** [01: Pemeriksaan kode hijau lagi](01-quality-gate-hijau.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Durasi dihitung dari mulai kirim sampai body selesai dibaca, lalu tampil di TUI dan CLI
-- [ ] `{{variabel}}` yang tidak ada di environment aktif, atau dipakai tanpa environment, menghasilkan error yang menyebut nama variabelnya, dan request tidak dikirim
-- [ ] Aturan itu berlaku untuk URL, header, dan body; test lama yang mengharapkan placeholder dibiarkan utuh ikut disesuaikan
-- [ ] Mengirim dua kali berturut-turut selalu menampilkan hasil pengiriman kedua, walaupun yang pertama selesai belakangan
-- [ ] `Esc` berhenti menunggu request yang sedang berjalan, dan hasilnya diabaikan kalau tetap datang
-- [ ] Body yang gagal dibaca tampil sebagai error, bukan sebagai isi response
+- [x] Durasi dihitung dari mulai kirim sampai body selesai dibaca, lalu tampil di TUI dan CLI
+- [x] `{{variabel}}` yang tidak ada di environment aktif, atau dipakai tanpa environment, menghasilkan error yang menyebut nama variabelnya, dan request tidak dikirim
+- [x] Aturan itu berlaku untuk URL, header, dan body; test lama yang mengharapkan placeholder dibiarkan utuh ikut disesuaikan
+- [x] Mengirim dua kali berturut-turut selalu menampilkan hasil pengiriman kedua, walaupun yang pertama selesai belakangan
+- [x] `Esc` berhenti menunggu request yang sedang berjalan, dan hasilnya diabaikan kalau tetap datang
+- [x] Body yang gagal dibaca tampil sebagai error, bukan sebagai isi response

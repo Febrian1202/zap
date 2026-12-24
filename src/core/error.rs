@@ -10,6 +10,15 @@ pub enum ZapError {
     #[error("Invalid header format (expected Key: Value): {0}")]
     InvalidHeader(String),
 
+    #[error("Body response gagal dibaca: {0}")]
+    ReadBody(reqwest::Error),
+
+    #[error("{{{{{name}}}}} tidak ada di environment {environment}, request tidak dikirim")]
+    UnknownVariable { name: String, environment: String },
+
+    #[error("{{{{{0}}}}} butuh environment, request tidak dikirim")]
+    EnvironmentNotSelected(String),
+
     #[error("Method tidak dikenali: {0}")]
     UnknownMethod(String),
 
