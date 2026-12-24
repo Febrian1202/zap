@@ -1,23 +1,27 @@
-use std::fmt;
-#[derive(Debug)]
+use std::io;
+use std::path::PathBuf;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
 pub enum ZapError {
-    HTTPError(reqwest::Error),
+    #[error("HTTP error: {0}")]
+    HTTPError(#[from] reqwest::Error),
+
+    #[error("Invalid header format (expected Key: Value): {0}")]
     InvalidHeader(String),
-}
 
-impl fmt::Display for ZapError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ZapError::HTTPError(err) => write!(f, "HTTP error: {}", err),
-            ZapError::InvalidHeader(header) => {
-                write!(f, "Invalid header format (expected Key: Value): {}", header)
-            }
-        }
-    }
-}
+    #[error("Folder home tidak ditemukan. Isi ZAP_HOME dengan folder data Zap.")]
+    HomeNotFound,
 
-impl From<reqwest::Error> for ZapError {
-    fn from(err: reqwest::Error) -> Self {
-        ZapError::HTTPError(err)
-    }
+    #[error("File {path} tidak bisa dibaca: {source}")]
+    ReadFile { path: PathBuf, source: io::Error },
+
+    #[error("File {path} rusak, isinya tidak diubah: {source}")]
+    CorruptFile {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+
+    #[error("File {path} gagal ditulis: {source}")]
+    WriteFile { path: PathBuf, source: io::Error },
 }

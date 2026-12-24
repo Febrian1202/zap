@@ -91,10 +91,11 @@ Jangan bikin folder `widgets/` dari awal — baru relevan kalau ada komponen yan
 ### Lokasi data user
 ```
 ~/.zap/
-├── requests.json       # saved requests
-└── environments.json   # environment variables
+├── request.json        # saved requests
+├── environment.json    # environment variables
+└── history.json        # request terakhir yang dikirim lewat `zap req`
 ```
-Pakai crate `dirs` buat resolve path `home_dir()` secara cross-platform.
+Pakai crate `dirs` buat resolve path `home_dir()` secara cross-platform. Kalau variabel `ZAP_HOME` diisi, ketiga file itu ada langsung di folder tersebut, bukan di `~/.zap/`.
 
 ---
 

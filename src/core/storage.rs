@@ -1,7 +1,17 @@
+use crate::core::error::ZapError;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
-use std::path::PathBuf;
+use std::env;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process;
+
+const HISTORY_FILE: &str = "history.json";
+const COLLECTION_FILE: &str = "request.json";
+const ENVIRONMENT_FILE: &str = "environment.json";
 
 // Struct yang akan disimpan/dibaca dari JSON
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -18,69 +28,126 @@ pub struct Environment {
     pub vars: HashMap<String, String>,
 }
 
-// Helper untuk mendapatkan folder ~/.zap/
-fn get_storage_path(filename: &str) -> PathBuf {
-    let mut path = dirs::home_dir().expect("Could not find home directory");
+/// Folder data Zap beserta file JSON di dalamnya.
+#[derive(Debug)]
+pub struct Storage {
+    dir: PathBuf,
+}
 
-    path.push(".zap");
-
-    // Pastikan folder .zap sudah ada
-    if !path.exists() {
-        fs::create_dir_all(&path).expect("Faile to create .zap directory");
+impl Storage {
+    /// Pakai folder dari `ZAP_HOME`, atau `~/.zap` kalau variabel itu tidak diisi.
+    pub fn from_env() -> Result<Self, ZapError> {
+        let dir = resolve_dir(env::var_os("ZAP_HOME"), dirs::home_dir())?;
+        Ok(Self::at(dir))
     }
 
-    path.push(filename);
-    path
-}
-
-// ---- Urusan History (Request Terakhir) ---
-
-pub fn save_last_request(req: &SavedRequest) {
-    let path = get_storage_path("history.json");
-    let data = serde_json::to_string_pretty(req).unwrap();
-    fs::write(path, data).expect("Failed to save history");
-}
-
-pub fn load_last_request() -> Option<SavedRequest> {
-    let path = get_storage_path("history.json");
-    if !path.exists() {
-        return None;
+    /// Pakai folder tertentu. Folder baru dibuat saat pertama kali menulis.
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
     }
-    let data = fs::read_to_string(path).unwrap_or_default();
-    serde_json::from_str(&data).ok()
-}
 
-// --- Urusan Koleksi (zap save, zap run, zap list) ---
-pub fn load_collection() -> HashMap<String, SavedRequest> {
-    let path = get_storage_path("request.json");
-    if !path.exists() {
-        return HashMap::new();
+    /// Simpan request terakhir, menggantikan yang sebelumnya.
+    pub fn save_last_request(&self, req: &SavedRequest) -> Result<(), ZapError> {
+        write_json(&self.dir.join(HISTORY_FILE), req)
     }
-    let data = fs::read_to_string(path).unwrap_or_default();
-    serde_json::from_str(&data).unwrap_or_else(|_| HashMap::new())
-}
 
-pub fn save_collection(collection: &HashMap<String, SavedRequest>) {
-    let path = get_storage_path("request.json");
-    let data = serde_json::to_string_pretty(collection).unwrap();
-    fs::write(path, data).expect("Failed to save collection");
-}
-
-// -- Urusan Environment ---
-
-pub fn load_environment() -> Vec<Environment> {
-    let path = get_storage_path("environment.json");
-    if !path.exists() {
-        return Vec::new();
+    /// Request terakhir, atau `None` kalau belum pernah ada.
+    pub fn load_last_request(&self) -> Result<Option<SavedRequest>, ZapError> {
+        read_json(&self.dir.join(HISTORY_FILE))
     }
-    let data = fs::read_to_string(&path).unwrap_or_default();
-    serde_json::from_str(&data).unwrap_or_else(|_| Vec::new())
+
+    /// Simpan seluruh koleksi request.
+    pub fn save_collection(
+        &self,
+        collection: &HashMap<String, SavedRequest>,
+    ) -> Result<(), ZapError> {
+        write_json(&self.dir.join(COLLECTION_FILE), collection)
+    }
+
+    /// Koleksi request. File yang belum ada berarti koleksi kosong.
+    pub fn load_collection(&self) -> Result<HashMap<String, SavedRequest>, ZapError> {
+        Ok(read_json(&self.dir.join(COLLECTION_FILE))?.unwrap_or_default())
+    }
+
+    /// Simpan seluruh daftar environment.
+    pub fn save_environment(&self, envs: &[Environment]) -> Result<(), ZapError> {
+        write_json(&self.dir.join(ENVIRONMENT_FILE), envs)
+    }
+
+    /// Daftar environment. File yang belum ada berarti daftar kosong.
+    pub fn load_environment(&self) -> Result<Vec<Environment>, ZapError> {
+        Ok(read_json(&self.dir.join(ENVIRONMENT_FILE))?.unwrap_or_default())
+    }
 }
 
-pub fn save_environment(envs: &[Environment]) {
-    let path = get_storage_path("environment.json");
-    let data = serde_json::to_string_pretty(envs).unwrap();
-    fs::write(path, data).expect("Failed to save environment");
+fn resolve_dir(zap_home: Option<OsString>, home: Option<PathBuf>) -> Result<PathBuf, ZapError> {
+    match zap_home.filter(|dir| !dir.is_empty()) {
+        Some(dir) => Ok(dir.into()),
+        None => home
+            .map(|home| home.join(".zap"))
+            .ok_or(ZapError::HomeNotFound),
+    }
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, ZapError> {
+    let data = match fs::read(path) {
+        Ok(data) => data,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(ZapError::ReadFile {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+
+    serde_json::from_slice(&data)
+        .map(Some)
+        .map_err(|source| ZapError::CorruptFile {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), ZapError> {
+    serde_json::to_vec_pretty(value)
+        .map_err(io::Error::from)
+        .and_then(|data| replace_file(path, &data))
+        .map_err(|source| ZapError::WriteFile {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+/// Tulis ke file sementara di folder yang sama, lalu ganti file lama dengan
+/// `rename`. Kegagalan di tengah jalan hanya mengenai file sementara.
+fn replace_file(path: &Path, data: &[u8]) -> io::Result<()> {
+    // `rename` ke sebuah symlink akan menghapus link-nya, jadi tulis ke file tujuannya.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(dir) = target.parent() {
+        fs::create_dir_all(dir)?;
+    }
+
+    let mut temp = target.clone().into_os_string();
+    temp.push(format!(".{}.tmp", process::id()));
+    let temp = PathBuf::from(temp);
+
+    let result = write_synced(&temp, &target, data).and_then(|()| fs::rename(&temp, &target));
+    if result.is_err() {
+        // Error aslinya yang penting; gagal membersihkan sisa file tidak menutupinya.
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn write_synced(temp: &Path, target: &Path, data: &[u8]) -> io::Result<()> {
+    let mut file = File::create(temp)?;
+    // File bisa berisi token, jadi izin yang sudah diperketat user harus terbawa.
+    if let Ok(metadata) = fs::metadata(target) {
+        file.set_permissions(metadata.permissions())?;
+    }
+    file.write_all(data)?;
+    file.sync_all()
 }
 
 // Unit test untuk storage.rs
@@ -127,5 +194,147 @@ mod tests {
         let env = env_result.unwrap();
         assert_eq!(env.name, "prod");
         assert_eq!(env.vars.get("host").unwrap(), "api.prod.com");
+    }
+
+    fn sample_request() -> SavedRequest {
+        SavedRequest {
+            method: "GET".to_string(),
+            url: "http://example.test/".to_string(),
+            headers: vec!["Accept: */*".to_string()],
+            body: None,
+        }
+    }
+
+    #[test]
+    fn last_request_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        // Folder yang belum ada harus dibuat saat menyimpan.
+        let storage = Storage::at(dir.path().join("baru"));
+
+        storage.save_last_request(&sample_request()).unwrap();
+
+        let loaded = storage.load_last_request().unwrap().unwrap();
+        assert_eq!(loaded.url, "http://example.test/");
+        assert_eq!(loaded.headers, ["Accept: */*"]);
+    }
+
+    #[test]
+    fn collection_roundtrip_replaces_the_old_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        let old = HashMap::from([("lama".to_string(), sample_request())]);
+        let new = HashMap::from([("baru".to_string(), sample_request())]);
+
+        storage.save_collection(&old).unwrap();
+        storage.save_collection(&new).unwrap();
+
+        let loaded = storage.load_collection().unwrap();
+        assert_eq!(loaded.keys().collect::<Vec<_>>(), ["baru"]);
+    }
+
+    #[test]
+    fn environment_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        let vars = HashMap::from([("host".to_string(), "http://example.test".to_string())]);
+
+        storage
+            .save_environment(&[Environment {
+                name: "dev".to_string(),
+                vars: vars.clone(),
+            }])
+            .unwrap();
+
+        let loaded = storage.load_environment().unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "dev");
+        assert_eq!(loaded[0].vars, vars);
+    }
+
+    #[test]
+    fn missing_files_load_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+
+        assert!(storage.load_last_request().unwrap().is_none());
+        assert!(storage.load_collection().unwrap().is_empty());
+        assert!(storage.load_environment().unwrap().is_empty());
+    }
+
+    #[test]
+    fn corrupt_files_are_errors_naming_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        // File kosong juga rusak: itu bekas penulisan yang terpotong.
+        for (file, content) in [
+            (HISTORY_FILE, "{"),
+            (COLLECTION_FILE, ""),
+            (ENVIRONMENT_FILE, "{}"),
+        ] {
+            fs::write(dir.path().join(file), content).unwrap();
+        }
+
+        for (error, file) in [
+            (storage.load_last_request().unwrap_err(), HISTORY_FILE),
+            (storage.load_collection().unwrap_err(), COLLECTION_FILE),
+            (storage.load_environment().unwrap_err(), ENVIRONMENT_FILE),
+        ] {
+            assert!(matches!(error, ZapError::CorruptFile { .. }), "{error}");
+            assert!(error.to_string().contains(file), "{error}");
+        }
+    }
+
+    #[test]
+    fn unreadable_file_is_an_error_not_an_empty_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        // Folder bernama request.json ada, tapi tidak bisa dibaca sebagai file.
+        fs::create_dir(dir.path().join(COLLECTION_FILE)).unwrap();
+
+        let error = Storage::at(dir.path()).load_collection().unwrap_err();
+
+        assert!(matches!(error, ZapError::ReadFile { .. }), "{error}");
+        assert!(error.to_string().contains(COLLECTION_FILE), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_symlink_and_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.json");
+        let link = dir.path().join(COLLECTION_FILE);
+        fs::write(&real, "{}").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&real, &link).unwrap();
+        let storage = Storage::at(dir.path());
+
+        let collection = HashMap::from([("login".to_string(), sample_request())]);
+        storage.save_collection(&collection).unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(fs::read_to_string(&real).unwrap().contains("login"));
+        assert_eq!(
+            fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn zap_home_wins_over_home() {
+        let home = Some(PathBuf::from("/home/user"));
+
+        let custom = resolve_dir(Some("/data/zap".into()), home.clone()).unwrap();
+        assert_eq!(custom, PathBuf::from("/data/zap"));
+
+        for unset in [None, Some(OsString::new())] {
+            let default = resolve_dir(unset, home.clone()).unwrap();
+            assert_eq!(default, PathBuf::from("/home/user/.zap"));
+        }
+
+        assert!(matches!(
+            resolve_dir(None, None),
+            Err(ZapError::HomeNotFound)
+        ));
     }
 }

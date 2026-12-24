@@ -12,9 +12,9 @@ This file contains high-signal guidelines to help coding agents navigate the Zap
 - **Serialization:** `serde`, `serde_json`
 - **CLI/Arguments:** `clap` (`zap req`, `save`, `list`, `run`; no subcommand opens the TUI)
 - **TUI Framework:** `ratatui` + `crossterm`
-- **Errors:** `thiserror` (added by ticket 02)
+- **Errors:** `thiserror`
 - **Path Resolution:** `dirs` (for `~/.zap/`)
-- **Dev/Testing:** `tempfile` (added by ticket 02)
+- **Dev/Testing:** `tempfile`
 
 ## Directory Structure
 Roadmap phases 0-5 are implemented. Phases 6-7 replace the two-panel TUI with a Posting-style workspace. Remaining work is in `docs/tickets/`, and the target screens are in `docs/wireframes/`.
@@ -32,7 +32,7 @@ Roadmap phases 0-5 are implemented. Phases 6-7 replace the two-panel TUI with a 
 ## Verification & Testing Workflow
 - **Formatting & Linting:** You MUST run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` before considering a task done.
 - **Unit Tests:** Every public function in `core/` MUST have at least one unit test in the same file using `#[cfg(test)] mod tests`. Do NOT unit test `ui/` code.
-- **Integration Tests:** Tests modifying the filesystem MUST use `tempfile` and override the `ZAP_HOME` environment variable. NEVER touch the user's real `~/.zap/` directory during tests. Until ticket 02 is `done`, the code ignores `ZAP_HOME`, so setting it does not protect that directory.
+- **Integration Tests:** Tests modifying the filesystem MUST use `tempfile` and override the `ZAP_HOME` environment variable. NEVER touch the user's real `~/.zap/` directory during tests.
 - **Network Tests:** Tests making real HTTP requests must be marked with `#[ignore]`. Run them manually with `cargo test -- --ignored`.
 
 ## Important Constraints (Non-Goals)
