@@ -1,6 +1,8 @@
 //! Semua gambar layar kerja. Satu fungsi kecil untuk tiap bagian.
 
-use super::app::{App, AppMode, AppStatus, Focus, NamePurpose, RequestTab, ResponseTab};
+use super::app::{
+    App, AppMode, AppStatus, Focus, NamePurpose, RequestTab, ResponseTab, ScreenSize,
+};
 use super::auth::{AuthEditor, AuthKind};
 use super::body::BodyEditor;
 use super::input::TextInput;
@@ -23,6 +25,12 @@ const BAR_DIM: Color = Color::Indexed(246);
 const DIM: Color = Color::DarkGray;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    app.screen = ScreenSize::of(f.area().width, f.area().height);
+    if app.screen == ScreenSize::TooSmall {
+        draw_too_small(f, app);
+        return;
+    }
+
     let [url_area, body_area, status_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -30,17 +38,25 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     ])
     .areas(f.area());
 
-    let sidebar_width = (body_area.width / 4).clamp(24, 30);
-    let [collection_area, main_area] =
-        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Fill(1)])
-            .areas(body_area);
-    let [request_area, response_area] =
-        Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)]).areas(main_area);
-
     draw_url_bar(f, app, url_area);
-    draw_collection(f, app, collection_area);
-    draw_request(f, app, request_area);
-    draw_response(f, app, response_area);
+    if app.screen == ScreenSize::Compact {
+        match app.compact_panel() {
+            Focus::Collection => draw_collection(f, app, body_area),
+            Focus::Response => draw_response(f, app, body_area),
+            _ => draw_request(f, app, body_area),
+        }
+    } else {
+        let sidebar_width = (body_area.width / 4).clamp(24, 30);
+        let [collection_area, main_area] =
+            Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Fill(1)])
+                .areas(body_area);
+        let [request_area, response_area] =
+            Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)]).areas(main_area);
+
+        draw_collection(f, app, collection_area);
+        draw_request(f, app, request_area);
+        draw_response(f, app, response_area);
+    }
     draw_status_bar(f, app, status_area);
 
     match &mut app.mode {
@@ -64,14 +80,41 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
+fn draw_too_small(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let mut lines = vec![
+        Line::raw("Terminal terlalu kecil").yellow().bold(),
+        Line::raw(format!(
+            "Perlu {}x{}, sekarang {}x{}.",
+            ScreenSize::MIN_WIDTH,
+            ScreenSize::MIN_HEIGHT,
+            area.width,
+            area.height
+        )),
+    ];
+    // Pilihan di popup-nya tidak terlihat, jadi jelaskan kenapa Zap belum keluar.
+    if let AppMode::UnsavedPopUp { .. } = app.mode {
+        lines.push(Line::raw(
+            "Ada editan yang belum disimpan. Perbesar terminal untuk memilih.",
+        ));
+    }
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+}
+
 fn draw_url_bar(f: &mut Frame, app: &mut App, area: Rect) {
     let (label, label_width) = match app.status {
         AppStatus::Loading { .. } => ("Mengirim", 8),
         _ => ("Kirim", 5),
     };
+    let outcome = hidden_outcome(app);
+    let outcome_width = u16::try_from(outcome.width()).unwrap_or(u16::MAX);
     // Satu spasi pemisah di kiri label dan dua di kanannya.
-    let [left, right] =
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(label_width + 3)]).areas(area);
+    let [left, outcome_area, right] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(outcome_width),
+        Constraint::Length(label_width + 3),
+    ])
+    .areas(area);
 
     let focused = app.focus == Focus::UrlBar;
     let marker = if focused { "> " } else { "  " };
@@ -103,6 +146,7 @@ fn draw_url_bar(f: &mut Frame, app: &mut App, area: Rect) {
     let bar = Style::new().fg(BAR_FG).bg(BAR_BG);
     f.buffer_mut().set_style(area, bar);
     f.render_widget(method, method_area);
+    f.render_widget(outcome, outcome_area);
     f.render_widget(url, url_area);
     if focused && matches!(app.mode, AppMode::Normal) && !url_area.is_empty() {
         let column = u16::try_from(cursor).unwrap_or(u16::MAX);
@@ -112,6 +156,24 @@ fn draw_url_bar(f: &mut Frame, app: &mut App, area: Rect) {
         Line::from(vec![Span::raw(" "), Span::raw(label).cyan().bold()]),
         right,
     );
+}
+
+/// Hasil pengiriman terakhir, kalau panel Response sedang tidak tampil.
+fn hidden_outcome(app: &App) -> Span<'static> {
+    if app.screen != ScreenSize::Compact || app.compact_panel() == Focus::Response {
+        return Span::default();
+    }
+    match (&app.status, &app.active_response) {
+        (AppStatus::Error { .. }, _) => Span::raw(" gagal ").red().bold(),
+        (AppStatus::Idle, Some(response)) => {
+            // Kodenya saja, karena keterangannya bisa panjang.
+            let code = response.status.split(' ').next().unwrap_or_default();
+            Span::raw(format!(" {code} "))
+                .fg(status_color(&response.status))
+                .bold()
+        }
+        _ => Span::default(),
+    }
 }
 
 fn draw_collection(f: &mut Frame, app: &mut App, area: Rect) {
@@ -583,7 +645,7 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             }
         }
     }
-    for (key, action) in [
+    let general = [
         ("^J", "kirim"),
         ("^S", "simpan"),
         ("^N", "baru"),
@@ -591,7 +653,22 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         ("Tab", "pindah"),
         ("^C", "keluar"),
         ("^T", "method"),
-    ] {
+    ];
+    // Di layar kecil, panel lain hanya bisa dicapai lewat Tab, jadi tombol itu didahulukan.
+    let compact = [
+        ("^J", "kirim"),
+        ("^S", "simpan"),
+        ("Tab", "pindah"),
+        ("^C", "keluar"),
+        ("^N", "baru"),
+        ("^E", "env"),
+        ("^T", "method"),
+    ];
+    for (key, action) in if app.screen == ScreenSize::Compact {
+        compact
+    } else {
+        general
+    } {
         // Yang sudah punya keterangan khusus di atas tidak diulang.
         if hints.iter().all(|(shown, _)| *shown != key) {
             hints.push((key, action));

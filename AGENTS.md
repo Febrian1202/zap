@@ -21,6 +21,7 @@ Roadmap phases 0-6 are implemented. Phase 7 is building a Posting-style workspac
 - `src/core/`: requests, responses, storage, environments, JSON checks, `ZapError`.
 - `src/ui/`: app state (`app.rs`), worker threads and messages (`event.rs`), event loop and keys (`mod.rs`), drawing (`view.rs`), text field (`input.rs`), name/value table (`pairs.rs`), body editor (`body.rs`, on `ratatui-textarea`), auth fields (`auth.rs`), and line wrapping (`wrap.rs`).
 - `src/cli.rs`, `src/main.rs`: command-line arguments and entry point.
+- `scripts/measure.py`: measures the release build against the speed and memory limits in the roadmap.
 - **Strict Boundary:** `src/core/` MUST NOT import `ratatui` or `crossterm`. The UI layer may call the core layer, never the reverse.
 
 ## Coding Standards & Rust Practices

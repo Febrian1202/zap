@@ -22,7 +22,10 @@ bash $T clipboard           # print what `y` copied
 bash $T stop                # close everything and delete the temporary data
 ```
 
-`COLS=60 ROWS=15 bash $T start` opens a small terminal.
+`COLS=60 ROWS=15 bash $T start` opens a small terminal. Below 80x24 only the focused panel
+is drawn, and below 60x15 only a message. 60x15 is the smallest size `start` can open.
+
+Send `Escape` in its own `keys` call. Followed directly by another key, it reads as Alt.
 
 ## Keys
 
@@ -78,6 +81,13 @@ that use `{{host}}` fail until it is selected, which is also the error-state tes
 | `error-500` | a 500 response |
 
 The list is sorted by name: `echo-get`, `echo-post`, `error-500`, `long`, `slow`.
+
+## Speed
+
+`python3 scripts/measure.py` builds the release binary and measures startup, key response,
+scrolling and memory against the limits in the roadmap. It takes about 10 seconds and exits
+with 1 if a limit is exceeded. Run it when a change could affect drawing or startup, with
+nothing else heavy running.
 
 ## What to check
 

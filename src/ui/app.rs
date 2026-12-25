@@ -71,6 +71,31 @@ pub enum NextStep {
     Quit,
 }
 
+/// Tata letak yang muat di ukuran terminal saat ini.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenSize {
+    /// Semua panel tampil.
+    Full,
+    /// Hanya satu panel yang tampil, mengikuti fokus.
+    Compact,
+    TooSmall,
+}
+
+impl ScreenSize {
+    pub const MIN_WIDTH: u16 = 60;
+    pub const MIN_HEIGHT: u16 = 15;
+
+    pub fn of(width: u16, height: u16) -> Self {
+        if width < Self::MIN_WIDTH || height < Self::MIN_HEIGHT {
+            Self::TooSmall
+        } else if width < 80 || height < 24 {
+            Self::Compact
+        } else {
+            Self::Full
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     UrlBar,
@@ -365,6 +390,8 @@ pub struct App {
     // Tampil sampai tombol berikutnya ditekan.
     pub notice: Option<Notice>,
     pub should_quit: bool,
+    // Menurut gambar terakhir.
+    pub screen: ScreenSize,
     pub focus: Focus,
     pub selected_index: usize,
     // Menyimpan posisi gulir Collection di antara dua gambar ulang.
@@ -401,6 +428,7 @@ impl App {
             mode: AppMode::Normal,
             notice: None,
             should_quit: false,
+            screen: ScreenSize::Full,
             focus: Focus::UrlBar,
             selected_index: 0,
             collection_state: ListState::default(),
@@ -424,6 +452,21 @@ impl App {
     pub fn active_environment(&self) -> Option<&Environment> {
         self.selected_env_index
             .and_then(|idx| self.environments.get(idx))
+    }
+
+    /// Panel yang tampil di layar `Compact`, dinyatakan sebagai fokusnya.
+    pub fn compact_panel(&self) -> Focus {
+        match self.focus {
+            // URL bar selalu tampil, jadi ruang sisanya untuk hasil pengiriman kalau ada.
+            Focus::UrlBar
+                if matches!(self.status, AppStatus::Idle) && self.active_response.is_none() =>
+            {
+                Focus::Request
+            }
+            Focus::UrlBar => Focus::Response,
+            Focus::RequestContent => Focus::Request,
+            panel => panel,
+        }
     }
 
     // Mulai pengiriman baru. Hasil pengiriman sebelumnya tidak berlaku lagi.

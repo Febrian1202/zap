@@ -9,7 +9,7 @@ mod wrap;
 
 use crate::core::request::ZapRequest;
 use crate::core::storage::{Environment, SavedRequest, Storage};
-use app::{App, AppMode, AppStatus, Focus, NextStep, RequestTab};
+use app::{App, AppMode, AppStatus, Focus, NextStep, RequestTab, ScreenSize};
 use body::BodyEditor;
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyModifiers,
@@ -91,6 +91,8 @@ fn event_loop(terminal: &mut DefaultTerminal, mut app: App) -> io::Result<()> {
 fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::Result<()> {
     match message {
         Message::Input(Event::Key(key)) if key.is_press() => handle_key(app, key, tx),
+        // Isian tidak terlihat, jadi tempelan bisa masuk ke tempat yang salah.
+        Message::Input(Event::Paste(_)) if app.screen == ScreenSize::TooSmall => {}
         Message::Input(Event::Paste(text)) => match &mut app.mode {
             AppMode::Normal if app.focus == Focus::UrlBar => app.draft.url.paste(&text),
             AppMode::Normal if app.focus == Focus::RequestContent => {
@@ -118,6 +120,11 @@ fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::
 }
 
 fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
+    // Panel dan popup tidak terlihat, jadi hanya tombol keluar yang aman diterima.
+    let is_quit = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
+    if app.screen == ScreenSize::TooSmall && !is_quit {
+        return;
+    }
     app.notice = None;
 
     // Kombinasi Ctrl ditangani terpisah, supaya Ctrl+K tidak terbaca sebagai `k`.

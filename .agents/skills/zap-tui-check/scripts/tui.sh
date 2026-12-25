@@ -71,7 +71,7 @@ JSON
         -e "WAYLAND_DISPLAY=stub" \
         sh -c 'PATH="$2" "$1"; echo "zap exit: $?"; exec sh' \
         sh "$bin" "${CLIPBOARD_PATH:-$state/bin:$PATH}"
-    wait_for "echo-get" || { screen; echo "Zap did not draw its request list" >&2; exit 1; }
+    wait_for "Env:" || { screen; echo "Zap did not draw its status bar" >&2; exit 1; }
     screen
 }
 
