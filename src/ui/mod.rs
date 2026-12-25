@@ -1,151 +1,145 @@
 pub mod app;
+mod event;
 
+use crate::core::request::ZapRequest;
 use crate::core::storage::{Environment, SavedRequest};
-use crate::ui::app::ActivePanel;
-use crate::ui::app::AppMode;
-use crate::{core::request::ZapRequest, ui::app::AppStatus};
-use app::App;
-use crossterm::{
-    event::{self, Event, KeyCode},
-    execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
-};
-use ratatui::widgets::BorderType;
+use app::{ActivePanel, App, AppMode, AppStatus};
+use crossterm::event::{Event, KeyCode};
+use event::Message;
 use ratatui::{
-    Terminal,
-    backend::CrosstermBackend,
+    DefaultTerminal,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Style},
-    widgets::{Block, Borders, List, ListItem, Paragraph},
+    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph},
 };
 use std::io;
-use std::sync::mpsc;
-use std::thread;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::time::Duration;
 
+/// Jeda gambar ulang selama waktu tunggu request tampil di layar.
+const WAITING_TICK: Duration = Duration::from_millis(100);
+
+/// Buka TUI sampai user keluar. Terminal dipulihkan juga saat error dan panic.
 pub fn run_app(
     saved_requests: Vec<(String, SavedRequest)>,
     environments: Vec<Environment>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Setup terminal
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+) -> io::Result<()> {
+    let result = ratatui::try_init()
+        .and_then(|mut terminal| event_loop(&mut terminal, App::new(saved_requests, environments)));
+    let restored = ratatui::try_restore();
+    result.and(restored)
+}
 
-    let mut app = App::new(saved_requests, environments);
-
-    // Buat Channel untuk menerima hasil dari thread pekerja
+fn event_loop(terminal: &mut DefaultTerminal, mut app: App) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
+    event::spawn_input_reader(tx.clone());
 
-    // Event loop utama
-    loop {
-        // Cek apakah ada balasan dari kotak surat (Thread) tanpa menunggu (non-blocking)
-        if let Ok((id, result)) = rx.try_recv() {
-            app.finish_request(id, result);
-        }
-
-        // Render UI
+    while !app.should_quit {
         terminal.draw(|f| draw_ui(f, &mut app))?;
 
-        // Gunakan timeout pada poll agar kita tidak "nge-freeze" selamanya saat nunggu keyboard
-        // Ini memastikan loop tetap berjalan meskipun nggak ada tombol yang dipencet
-        if crossterm::event::poll(std::time::Duration::from_millis(50))? {
-            // Baca input keyboard
-            if let Event::Key(key) = event::read()? {
-                match app.mode {
-                    AppMode::Normal => {
-                        match key.code {
-                            KeyCode::Char('q') => app.should_quit = true,
-
-                            // Navigasi Panel
-                            KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
-                                app.toggle_focus();
-                            }
-                            KeyCode::Char('1') => app.focus_list(),
-                            KeyCode::Char('2') => app.focus_response(),
-
-                            // Navigasi Scroll
-                            KeyCode::Char('k') => match app.active_panel {
-                                app::ActivePanel::List => app.move_up(),
-                                app::ActivePanel::Response => app.scroll_up(),
-                            },
-                            KeyCode::Char('j') => match app.active_panel {
-                                app::ActivePanel::List => app.move_down(),
-                                app::ActivePanel::Response => app.scroll_down(),
-                            },
-
-                            // Enter untuk trigger request
-                            KeyCode::Enter => {
-                                // ENTER hanya berfungsi pada panel list
-                                if let app::ActivePanel::List = app.active_panel {
-                                    app.reset_scroll();
-                                    if let Some((_, saved_req)) =
-                                        app.saved_requests.get(app.selected_index)
-                                    {
-                                        let request = ZapRequest::try_from(saved_req);
-                                        let id = app.begin_request();
-                                        match request {
-                                            Ok(zap_req) => {
-                                                // Cari tahu env mana yang aktif
-                                                let active_env = app
-                                                    .selected_env_index
-                                                    .map(|idx| app.environments[idx].clone());
-
-                                                let tx = tx.clone(); // Gandakan pengirim untuk dilempar ke thread
-
-                                                // Luncurkan Thread baru untuk eksekusi blocking!
-                                                thread::spawn(move || {
-                                                    let result = zap_req
-                                                        .send(active_env.as_ref())
-                                                        .map_err(|e| e.to_string());
-                                                    let _ = tx.send((id, result));
-                                                });
-                                            }
-                                            Err(e) => app.finish_request(id, Err(e.to_string())),
-                                        }
-                                    }
-                                }
-                            }
-                            KeyCode::Esc => app.stop_waiting(),
-                            KeyCode::Char('e') => app.toggle_env_popup(),
-                            _ => {}
-                        }
-                    }
-                    AppMode::EnvPopUp => {
-                        match key.code {
-                            KeyCode::Char('q') | KeyCode::Esc | KeyCode::Char('e') => {
-                                app.toggle_env_popup();
-                            }
-                            KeyCode::Up | KeyCode::Char('k') => app.popup_move_up(),
-                            KeyCode::Down | KeyCode::Char('j') => app.popup_move_down(),
-                            KeyCode::Enter => {
-                                // Simpan pilihan
-                                if app.popup_scroll_index == 0 {
-                                    app.selected_env_index = None;
-                                } else {
-                                    app.selected_env_index = Some(app.popup_scroll_index - 1);
-                                }
-                                app.toggle_env_popup();
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+        // Tidur sampai ada kejadian. Hanya waktu tunggu yang perlu bangun berkala.
+        let first = if let AppStatus::Loading { .. } = app.status {
+            match rx.recv_timeout(WAITING_TICK) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
             }
-        }
+        } else {
+            match rx.recv() {
+                Ok(message) => message,
+                Err(_) => break,
+            }
+        };
 
-        if app.should_quit {
-            break;
+        // Habiskan antrean dulu, supaya banyak input sekaligus cukup digambar sekali.
+        for message in std::iter::once(first).chain(rx.try_iter()) {
+            handle_message(&mut app, message, &tx)?;
         }
     }
 
-    // Kembalikan terminal ke kondisi semula
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-
     Ok(())
+}
+
+fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::Result<()> {
+    match message {
+        Message::Input(Event::Key(key)) if key.is_press() => match app.mode {
+            AppMode::Normal => handle_normal_key(app, key.code, tx),
+            AppMode::EnvPopUp => handle_popup_key(app, key.code),
+        },
+        // Input lain, misalnya perubahan ukuran terminal, cukup memicu gambar ulang.
+        Message::Input(_) => {}
+        Message::InputFailed(err) => return Err(err),
+        Message::Response { id, result } => app.finish_request(id, result),
+        Message::WorkerPanicked => {
+            return Err(io::Error::other("Zap berhenti karena kesalahan internal"));
+        }
+    }
+    Ok(())
+}
+
+fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
+    match key {
+        KeyCode::Char('q') => app.should_quit = true,
+
+        // Navigasi Panel
+        KeyCode::Tab | KeyCode::Left | KeyCode::Right => app.toggle_focus(),
+        KeyCode::Char('1') => app.focus_list(),
+        KeyCode::Char('2') => app.focus_response(),
+
+        // Navigasi Scroll
+        KeyCode::Char('k') => match app.active_panel {
+            ActivePanel::List => app.move_up(),
+            ActivePanel::Response => app.scroll_up(),
+        },
+        KeyCode::Char('j') => match app.active_panel {
+            ActivePanel::List => app.move_down(),
+            ActivePanel::Response => app.scroll_down(),
+        },
+
+        // ENTER hanya berfungsi pada panel list
+        KeyCode::Enter => {
+            if let ActivePanel::List = app.active_panel {
+                send_selected(app, tx);
+            }
+        }
+        KeyCode::Esc => app.stop_waiting(),
+        KeyCode::Char('e') => app.toggle_env_popup(),
+        _ => {}
+    }
+}
+
+fn handle_popup_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Char('q') | KeyCode::Esc | KeyCode::Char('e') => app.toggle_env_popup(),
+        KeyCode::Up | KeyCode::Char('k') => app.popup_move_up(),
+        KeyCode::Down | KeyCode::Char('j') => app.popup_move_down(),
+        KeyCode::Enter => {
+            // Baris pertama adalah "None"
+            app.selected_env_index = app.popup_scroll_index.checked_sub(1);
+            app.toggle_env_popup();
+        }
+        _ => {}
+    }
+}
+
+fn send_selected(app: &mut App, tx: &Sender<Message>) {
+    app.reset_scroll();
+    let Some((_, saved)) = app.saved_requests.get(app.selected_index) else {
+        return;
+    };
+
+    let request = ZapRequest::try_from(saved);
+    let id = app.begin_request();
+    match request {
+        Ok(request) => {
+            let environment = app
+                .selected_env_index
+                .and_then(|idx| app.environments.get(idx))
+                .cloned();
+            event::spawn_request(tx.clone(), id, request, environment);
+        }
+        Err(e) => app.finish_request(id, Err(e.to_string())),
+    }
 }
 
 fn draw_ui(f: &mut ratatui::Frame, app: &mut App) {
@@ -199,7 +193,10 @@ fn draw_ui(f: &mut ratatui::Frame, app: &mut App) {
 
     // Panel Kanan: Area Detail/Response (Dummy)
     let detail_text = match &app.status {
-        AppStatus::Loading => "MENGIRIM REQUEST... (Esc: berhenti menunggu)".to_string(),
+        AppStatus::Loading { started } => format!(
+            "MENGIRIM REQUEST... {:.1} dtk (Esc: berhenti menunggu)",
+            started.elapsed().as_secs_f32()
+        ),
         AppStatus::Error(e) => format!("ERROR:\n{}", e),
         AppStatus::Idle => {
             // Jika ada response, tampilkan. Jika tidak. tampilkan panduan.

@@ -1,9 +1,10 @@
 use crate::core::response::ZapResponse;
 use crate::core::storage::{Environment, SavedRequest};
+use std::time::Instant;
 
 pub enum AppStatus {
     Idle,
-    Loading,
+    Loading { started: Instant },
     Error(String),
 }
 
@@ -61,7 +62,9 @@ impl App {
     pub fn begin_request(&mut self) -> u64 {
         self.request_id += 1;
         self.active_response = None;
-        self.status = AppStatus::Loading;
+        self.status = AppStatus::Loading {
+            started: Instant::now(),
+        };
         self.request_id
     }
 
@@ -81,7 +84,7 @@ impl App {
 
     // Request-nya sendiri tetap berjalan di thread, tapi hasilnya akan diabaikan.
     pub fn stop_waiting(&mut self) {
-        if let AppStatus::Loading = self.status {
+        if let AppStatus::Loading { .. } = self.status {
             self.request_id += 1;
             self.status = AppStatus::Idle;
         }
