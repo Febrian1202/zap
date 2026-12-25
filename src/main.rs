@@ -37,6 +37,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let saved = SavedRequest {
                 method: method.as_str().to_string(),
                 url,
+                query: Vec::new(),
                 headers,
                 body,
             };

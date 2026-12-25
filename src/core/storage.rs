@@ -18,8 +18,18 @@ const ENVIRONMENT_FILE: &str = "environment.json";
 pub struct SavedRequest {
     pub method: String,
     pub url: String,
+    // Tidak ada di file dari versi lama, dan tidak ditulis kalau kosong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub query: Vec<QueryParam>,
     pub headers: Vec<String>,
     pub body: Option<String>,
+}
+
+/// Satu parameter query. Nilainya disimpan sebelum di-encode.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct QueryParam {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -193,6 +203,7 @@ mod tests {
         let req = SavedRequest {
             method: "POST".to_string(),
             url: "http://api.com".to_string(),
+            query: vec![],
             headers: vec!["Content-Type: application/json".to_string()],
             body: Some("{\"hello\":\"world\"}".to_string()),
         };
@@ -233,6 +244,7 @@ mod tests {
         SavedRequest {
             method: "GET".to_string(),
             url: "http://example.test/".to_string(),
+            query: vec![],
             headers: vec!["Accept: */*".to_string()],
             body: None,
         }
@@ -357,6 +369,38 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].name, "dev");
         assert_eq!(loaded[0].vars, vars);
+    }
+
+    #[test]
+    fn collection_without_query_still_loads_and_is_written_back_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        let old = r#"{"a":{"method":"GET","url":"http://x/","headers":["A: 1"],"body":null}}"#;
+        fs::write(dir.path().join(COLLECTION_FILE), old).unwrap();
+
+        let collection = storage.load_collection().unwrap();
+        assert!(collection["a"].query.is_empty());
+
+        storage.save_collection(&collection).unwrap();
+        let written = fs::read_to_string(dir.path().join(COLLECTION_FILE)).unwrap();
+        assert!(!written.contains("query"), "{written}");
+    }
+
+    #[test]
+    fn query_is_saved_in_order_with_repeated_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        let mut request = sample_request();
+        request.query = [("tag", "b"), ("tag", "a & c")]
+            .map(|(name, value)| QueryParam {
+                name: name.to_string(),
+                value: value.to_string(),
+            })
+            .to_vec();
+
+        storage.add_request("cari", &request).unwrap();
+
+        assert_eq!(storage.load_collection().unwrap()["cari"], request);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 pub mod app;
 mod event;
 mod input;
+mod pairs;
 mod view;
 mod wrap;
 
@@ -88,6 +89,11 @@ fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::
         Message::Input(Event::Key(key)) if key.is_press() => handle_key(app, key, tx),
         Message::Input(Event::Paste(text)) => match &mut app.mode {
             AppMode::Normal if app.focus == Focus::UrlBar => app.draft.url.paste(&text),
+            AppMode::Normal if app.focus == Focus::RequestContent => {
+                if let Some(table) = app.draft.table_mut(app.request_tab) {
+                    table.edit(|cell| cell.paste(&text));
+                }
+            }
             AppMode::NamePopUp { input, .. } => input.paste(&text),
             _ => {}
         },
@@ -114,6 +120,11 @@ fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
             (KeyCode::Char('n'), AppMode::Normal) => app.request_step(NextStep::New),
             (KeyCode::Char('e'), AppMode::Normal) => app.open_env_popup(),
             (KeyCode::Char('t'), AppMode::Normal) => app.open_method_popup(),
+            (KeyCode::Char('d'), AppMode::Normal) if app.focus == Focus::RequestContent => {
+                if let Some(table) = app.draft.table_mut(app.request_tab) {
+                    table.delete_row();
+                }
+            }
             _ => {}
         }
         return;
@@ -148,12 +159,35 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
         KeyCode::Enter if app.focus == Focus::UrlBar => send_draft(app, tx),
         // Di URL bar semua huruf adalah isian, bukan tombol pintas.
         _ if app.focus == Focus::UrlBar => edit_text(&mut app.draft.url, key),
+        _ if app.focus == Focus::RequestContent => handle_table_key(app, key),
+        KeyCode::Enter | KeyCode::Down | KeyCode::Char('j') if app.focus == Focus::Request => {
+            app.enter_table();
+        }
         KeyCode::Up | KeyCode::Char('k') => app.move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.move_down(),
         KeyCode::Left | KeyCode::Char('h') => app.tab_left(),
         KeyCode::Right | KeyCode::Char('l') => app.tab_right(),
         KeyCode::Enter if app.focus == Focus::Collection => app.open_selected(),
         _ => {}
+    }
+}
+
+// Di dalam tabel semua huruf adalah isian, sama seperti di URL bar.
+fn handle_table_key(app: &mut App, key: KeyCode) {
+    let Some(table) = app.draft.table_mut(app.request_tab) else {
+        return;
+    };
+    match key {
+        KeyCode::Enter => table.enter(),
+        KeyCode::Up => {
+            if !table.up() {
+                app.focus = Focus::Request;
+            }
+        }
+        KeyCode::Down => table.down(),
+        KeyCode::Left => table.left(),
+        KeyCode::Right => table.right(),
+        _ => table.edit(|cell| edit_text(cell, key)),
     }
 }
 

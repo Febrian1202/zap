@@ -7,7 +7,7 @@ pub enum ZapError {
     #[error("HTTP error: {0}")]
     HTTPError(#[from] reqwest::Error),
 
-    #[error("Invalid header format (expected Key: Value): {0}")]
+    #[error("Header tidak valid, formatnya Nama: Nilai. Yang tertulis: {0}")]
     InvalidHeader(String),
 
     #[error("Body response gagal dibaca: {0}")]
@@ -18,6 +18,9 @@ pub enum ZapError {
 
     #[error("{{{{{0}}}}} butuh environment, request tidak dikirim")]
     EnvironmentNotSelected(String),
+
+    #[error("{part} dengan nilai \"{value}\" belum punya nama, request tidak dikirim")]
+    MissingName { part: &'static str, value: String },
 
     #[error("URL masih kosong, request tidak dikirim")]
     EmptyUrl,

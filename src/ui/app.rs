@@ -1,8 +1,9 @@
 use crate::core::error::ZapError;
-use crate::core::request::HttpMethod;
+use crate::core::request::{HttpMethod, split_header};
 use crate::core::response::ZapResponse;
-use crate::core::storage::{Environment, SavedRequest, Storage};
+use crate::core::storage::{Environment, QueryParam, SavedRequest, Storage};
 use crate::ui::input::TextInput;
+use crate::ui::pairs::{PairEditor, is_blank};
 use crate::ui::wrap::WrappedRows;
 use ratatui::widgets::ListState;
 use std::collections::BTreeMap;
@@ -55,7 +56,10 @@ pub enum NextStep {
 pub enum Focus {
     UrlBar,
     Collection,
+    /// Baris tab di panel Request.
     Request,
+    /// Isi tab di panel Request, kalau bisa diedit.
+    RequestContent,
     Response,
 }
 
@@ -64,7 +68,8 @@ impl Focus {
         match self {
             Self::UrlBar => Self::Collection,
             Self::Collection => Self::Request,
-            Self::Request => Self::Response,
+            Self::Request => Self::RequestContent,
+            Self::RequestContent => Self::Response,
             Self::Response => Self::UrlBar,
         }
     }
@@ -74,7 +79,8 @@ impl Focus {
             Self::UrlBar => Self::Response,
             Self::Collection => Self::UrlBar,
             Self::Request => Self::Collection,
-            Self::Response => Self::Request,
+            Self::RequestContent => Self::Request,
+            Self::Response => Self::RequestContent,
         }
     }
 }
@@ -90,6 +96,11 @@ pub enum RequestTab {
 impl RequestTab {
     /// Semua tab, sesuai urutan tampilnya.
     pub const ALL: [Self; 4] = [Self::Headers, Self::Body, Self::Query, Self::Auth];
+
+    /// Isinya tabel nama dan nilai.
+    pub fn has_table(self) -> bool {
+        matches!(self, Self::Headers | Self::Query)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -143,7 +154,8 @@ pub struct Draft {
     // Tetap teks, karena file koleksi bisa berisi method yang tidak dikenal.
     pub method: String,
     pub url: TextInput,
-    pub headers: Vec<String>,
+    pub headers: PairEditor,
+    pub query: PairEditor,
     pub body: Option<String>,
     // Isi saat dibuka atau terakhir disimpan, untuk mengenali editan.
     original: SavedRequest,
@@ -156,6 +168,7 @@ impl Draft {
             SavedRequest {
                 method: HttpMethod::Get.as_str().to_string(),
                 url: String::new(),
+                query: Vec::new(),
                 headers: Vec::new(),
                 body: None,
             },
@@ -167,7 +180,13 @@ impl Draft {
             name,
             method: saved.method.clone(),
             url: TextInput::new(&saved.url),
-            headers: saved.headers.clone(),
+            headers: PairEditor::new(saved.headers.iter().map(|header| header_pair(header))),
+            query: PairEditor::new(
+                saved
+                    .query
+                    .iter()
+                    .map(|param| (param.name.as_str(), param.value.as_str())),
+            ),
             body: saved.body.clone(),
             original: saved,
         }
@@ -178,8 +197,32 @@ impl Draft {
     pub fn is_modified(&self) -> bool {
         self.method != self.original.method
             || self.url.text() != self.original.url
-            || self.headers != self.original.headers
             || self.body != self.original.body
+            || !same_items(
+                self.header_rows(),
+                self.original.headers.iter().filter(|header| {
+                    let (name, value) = header_pair(header);
+                    !is_blank(name, value)
+                }),
+                |row, header| is_same_header(row, header),
+            )
+            || !same_items(
+                self.query.filled(),
+                self.original
+                    .query
+                    .iter()
+                    .filter(|param| !is_blank(&param.name, &param.value)),
+                |(name, value), param| name == param.name && value == param.value,
+            )
+    }
+
+    /// Tabel milik tab ini, kalau tab-nya berupa tabel.
+    pub fn table_mut(&mut self, tab: RequestTab) -> Option<&mut PairEditor> {
+        match tab {
+            RequestTab::Headers => Some(&mut self.headers),
+            RequestTab::Query => Some(&mut self.query),
+            RequestTab::Body | RequestTab::Auth => None,
+        }
     }
 
     /// Isi layar dalam bentuk yang bisa dikirim atau disimpan.
@@ -187,8 +230,54 @@ impl Draft {
         SavedRequest {
             method: self.method.clone(),
             url: self.url.text().to_string(),
-            headers: self.headers.clone(),
+            query: self
+                .query
+                .filled()
+                .map(|(name, value)| QueryParam {
+                    name: name.to_string(),
+                    value: value.to_string(),
+                })
+                .collect(),
+            headers: self
+                .header_rows()
+                .map(|(name, value)| format!("{name}: {value}"))
+                .collect(),
             body: self.body.clone(),
+        }
+    }
+
+    fn header_rows(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.headers
+            .filled()
+            .map(|(name, value)| (name.trim(), value.trim()))
+    }
+}
+
+/// Nama dan nilai dari header tersimpan. Tanpa titik dua, seluruhnya jadi nama.
+fn header_pair(header: &str) -> (&str, &str) {
+    split_header(header).unwrap_or((header.trim(), ""))
+}
+
+// Sama kalau header tersimpan terbaca sebagai baris ini, atau baris ini akan ditulis
+// persis begitu. Yang kedua perlu untuk nama yang mengandung titik dua.
+fn is_same_header((name, value): (&str, &str), header: &str) -> bool {
+    header_pair(header) == (name, value)
+        || header
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(": "))
+            == Some(value)
+}
+
+fn same_items<A: Copy, B: Copy>(
+    mut left: impl Iterator<Item = A>,
+    mut right: impl Iterator<Item = B>,
+    same: impl Fn(A, B) -> bool,
+) -> bool {
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if same(a, b) => {}
+            _ => return false,
         }
     }
 }
@@ -350,10 +439,22 @@ impl App {
 
     pub fn focus_next(&mut self) {
         self.focus = self.focus.next();
+        if self.focus == Focus::RequestContent && !self.request_tab.has_table() {
+            self.focus = self.focus.next();
+        }
     }
 
     pub fn focus_previous(&mut self) {
         self.focus = self.focus.previous();
+        if self.focus == Focus::RequestContent && !self.request_tab.has_table() {
+            self.focus = self.focus.previous();
+        }
+    }
+
+    pub fn enter_table(&mut self) {
+        if self.request_tab.has_table() {
+            self.focus = Focus::RequestContent;
+        }
     }
 
     pub fn open_selected(&mut self) {

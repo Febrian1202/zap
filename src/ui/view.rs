@@ -2,6 +2,7 @@
 
 use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
 use super::input::TextInput;
+use super::pairs::{Column, PairEditor};
 use super::wrap::WrappedRows;
 use crate::core::request::HttpMethod;
 use crate::core::storage::SavedRequest;
@@ -175,14 +176,15 @@ fn cut_to_width(text: &str, width: usize) -> String {
         .collect()
 }
 
-fn draw_request(f: &mut Frame, app: &App, area: Rect) {
+fn draw_request(f: &mut Frame, app: &mut App, area: Rect) {
     let draft = &app.draft;
     let name = draft.name.as_deref().unwrap_or("tanpa nama");
     // Nama panjang dipotong di sini, supaya tanda `*` tidak ikut terpotong.
     let name = cut_to_width(name, usize::from(area.width).saturating_sub(20));
     let mark = if draft.is_modified() { " *" } else { "" };
     let title = vec![Span::raw("Request · "), Span::raw(name), Span::raw(mark)];
-    let block = panel(title, app.focus == Focus::Request).padding(Padding::horizontal(1));
+    let focused = matches!(app.focus, Focus::Request | Focus::RequestContent);
+    let block = panel(title, focused).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -192,27 +194,72 @@ fn draw_request(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(tab_row(&tabs), tabs_area);
 
     let content_area = indented(content_area);
-    match app.request_tab {
-        RequestTab::Query | RequestTab::Auth => {
-            f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
-        }
-        RequestTab::Headers if draft.headers.is_empty() => {
-            f.render_widget(Line::raw("Tidak ada header.").fg(DIM), content_area);
-        }
-        RequestTab::Headers => {
-            let lines: Vec<Line> = draft
-                .headers
-                .iter()
-                .map(|header| Line::raw(header.as_str()))
-                .collect();
-            f.render_widget(Paragraph::new(lines), content_area);
-        }
-        RequestTab::Body => match draft.body.as_deref() {
+    let in_table = app.focus == Focus::RequestContent;
+    let show_cursor = in_table && matches!(app.mode, AppMode::Normal);
+    if let Some(table) = app.draft.table_mut(app.request_tab) {
+        draw_pairs(f, table, content_area, in_table, show_cursor);
+    } else if app.request_tab == RequestTab::Body {
+        match app.draft.body.as_deref() {
             Some(body) if !body.is_empty() => {
                 f.render_widget(Paragraph::new(body), content_area);
             }
             _ => f.render_widget(Line::raw("Tidak ada body.").fg(DIM), content_area),
-        },
+        }
+    } else {
+        f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
+    }
+}
+
+fn draw_pairs(f: &mut Frame, table: &mut PairEditor, area: Rect, focused: bool, show_cursor: bool) {
+    // Kalau hanya muat satu baris, judul kolom yang mengalah supaya isinya tetap terlihat.
+    let header_height = u16::from(area.height > 1);
+    let [header_area, rows_area] =
+        Layout::vertical([Constraint::Length(header_height), Constraint::Fill(1)]).areas(area);
+    let columns =
+        Layout::horizontal([Constraint::Length(area.width / 3), Constraint::Fill(1)]).spacing(1);
+
+    let [name_header, value_header] = columns.areas(header_area);
+    f.render_widget(Line::raw("Nama").fg(DIM), name_header);
+    f.render_widget(Line::raw("Nilai").fg(DIM), value_header);
+
+    let first = table.scroll_to_active(usize::from(rows_area.height));
+    let (active_row, active_column) = table.active();
+    let rows = table.rows_mut();
+    let last = rows.len().saturating_sub(1);
+
+    for ((index, pair), row_area) in rows
+        .iter_mut()
+        .enumerate()
+        .skip(first)
+        .zip(rows_area.rows())
+    {
+        let [name_area, value_area] = columns.areas(row_area);
+        let active = (focused && index == active_row).then_some(active_column);
+        let name_active = active == Some(Column::Name);
+        draw_cell(f, &mut pair.name, name_area, name_active, show_cursor);
+        if index == last && !name_active && pair.name.text().is_empty() {
+            f.render_widget(Line::raw("tambah").fg(BAR_DIM), indented(name_area));
+        }
+        let value_active = active == Some(Column::Value);
+        draw_cell(f, &mut pair.value, value_area, value_active, show_cursor);
+    }
+}
+
+/// Satu sel tabel. Hanya sel aktif yang menggulir teksnya mengikuti kursor.
+fn draw_cell(f: &mut Frame, input: &mut TextInput, area: Rect, active: bool, show_cursor: bool) {
+    f.buffer_mut()
+        .set_style(area, Style::new().fg(BAR_FG).bg(BAR_BG));
+    let area = indented(area);
+    if !active {
+        f.render_widget(Line::raw(input.text()), area);
+        return;
+    }
+
+    let (text, cursor) = input.view(usize::from(area.width));
+    f.render_widget(Line::raw(text), area);
+    if show_cursor && !area.is_empty() {
+        let column = u16::try_from(cursor).unwrap_or(u16::MAX);
+        f.set_cursor_position((area.x.saturating_add(column), area.y));
     }
 }
 
@@ -375,7 +422,15 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
                 hints.extend([("Enter", "buka"), ("j/k", "pilih")]);
             }
         }
-        Focus::Request => hints.push(("h/l", "tab")),
+        Focus::Request => {
+            hints.push(("h/l", "tab"));
+            if app.request_tab.has_table() {
+                hints.push(("Enter", "isi"));
+            }
+        }
+        Focus::RequestContent => {
+            hints.extend([("Enter", "lanjut"), ("^D", "hapus baris")]);
+        }
         Focus::Response => {
             if app.response_scrollable() {
                 hints.push(("j/k", "gulir"));
