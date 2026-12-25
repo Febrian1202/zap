@@ -1,6 +1,7 @@
 //! Semua gambar layar kerja. Satu fungsi kecil untuk tiap bagian.
 
 use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
+use super::input::TextInput;
 use super::wrap::WrappedRows;
 use crate::core::request::HttpMethod;
 use crate::core::storage::SavedRequest;
@@ -39,10 +40,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_response(f, app, response_area);
     draw_status_bar(f, app, status_area);
 
-    match app.mode {
+    match &mut app.mode {
         AppMode::Normal => {}
         AppMode::EnvPopUp => draw_env_popup(f, app),
         AppMode::MethodPopUp => draw_method_popup(f, app),
+        AppMode::NamePopUp { input, error, .. } => draw_name_popup(f, input, error.as_deref()),
+        AppMode::UnsavedPopUp { .. } => draw_unsaved_popup(f, app),
+        AppMode::SaveFailedPopUp { message } => draw_save_failed_popup(f, message),
     }
 }
 
@@ -86,7 +90,7 @@ fn draw_url_bar(f: &mut Frame, app: &mut App, area: Rect) {
     f.buffer_mut().set_style(area, bar);
     f.render_widget(method, method_area);
     f.render_widget(url, url_area);
-    if focused && app.mode == AppMode::Normal && !url_area.is_empty() {
+    if focused && matches!(app.mode, AppMode::Normal) && !url_area.is_empty() {
         let column = u16::try_from(cursor).unwrap_or(u16::MAX);
         f.set_cursor_position((url_area.x.saturating_add(column), url_area.y));
     }
@@ -174,7 +178,10 @@ fn cut_to_width(text: &str, width: usize) -> String {
 fn draw_request(f: &mut Frame, app: &App, area: Rect) {
     let draft = &app.draft;
     let name = draft.name.as_deref().unwrap_or("tanpa nama");
-    let title = vec![Span::raw("Request · "), Span::raw(name)];
+    // Nama panjang dipotong di sini, supaya tanda `*` tidak ikut terpotong.
+    let name = cut_to_width(name, usize::from(area.width).saturating_sub(20));
+    let mark = if draft.is_modified() { " *" } else { "" };
+    let title = vec![Span::raw("Request · "), Span::raw(name), Span::raw(mark)];
     let block = panel(title, app.focus == Focus::Request).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -307,6 +314,21 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
         Layout::horizontal([Constraint::Length(env_width), Constraint::Fill(1)]).areas(area);
     let available = usize::from(hints_area.width).saturating_sub(3);
 
+    if let Some(notice) = &app.notice {
+        let notice = cut_to_width(notice, available);
+        f.buffer_mut()
+            .set_style(area, Style::new().fg(BAR_FG).bg(BAR_BG));
+        f.render_widget(env, env_area);
+        f.render_widget(
+            Line::from(format!("{notice} "))
+                .green()
+                .bold()
+                .right_aligned(),
+            hints_area,
+        );
+        return;
+    }
+
     let mut spans: Vec<Span> = Vec::new();
     let mut used = 0;
     for (key, action) in status_hints(app) {
@@ -330,8 +352,16 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
 /// Tombol yang berlaku saat ini, dari yang paling penting.
 fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
-    if app.mode != AppMode::Normal {
-        return vec![("j/k", "pilih"), ("Enter", "pakai"), ("Esc", "batal")];
+    match app.mode {
+        AppMode::Normal => {}
+        AppMode::EnvPopUp | AppMode::MethodPopUp => {
+            return vec![("j/k", "pilih"), ("Enter", "pakai"), ("Esc", "batal")];
+        }
+        AppMode::NamePopUp { .. } => return vec![("Enter", "simpan"), ("Esc", "batal")],
+        AppMode::UnsavedPopUp { .. } => {
+            return vec![("s", "simpan"), ("b", "buang"), ("Esc", "batal")];
+        }
+        AppMode::SaveFailedPopUp { .. } => return vec![("Esc", "tutup")],
     }
 
     let mut hints = Vec::new();
@@ -339,16 +369,7 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         hints.push(("Esc", "berhenti menunggu"));
     }
     match app.focus {
-        Focus::UrlBar => {
-            hints.extend([
-                ("^J", "kirim"),
-                ("^T", "method"),
-                ("^E", "env"),
-                ("Tab", "pindah"),
-                ("^C", "keluar"),
-            ]);
-            return hints;
-        }
+        Focus::UrlBar => {}
         Focus::Collection => {
             if !app.saved_requests.is_empty() {
                 hints.extend([("Enter", "buka"), ("j/k", "pilih")]);
@@ -366,9 +387,12 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     hints.extend([
         ("^J", "kirim"),
+        ("^S", "simpan"),
+        ("^N", "baru"),
         ("^E", "env"),
         ("Tab", "pindah"),
         ("^C", "keluar"),
+        ("^T", "method"),
     ]);
     hints
 }
@@ -417,20 +441,98 @@ fn draw_popup(f: &mut Frame, area: Rect, title: &str, rows: Vec<Span>, selected:
         })
         .collect();
 
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().cyan())
-        .title(Line::from(vec![
-            Span::raw("─").cyan(),
-            Span::raw(format!(" {title} ")).cyan().bold(),
-        ]));
     let list = List::new(items)
-        .block(block)
+        .block(popup_block(title, Color::Cyan))
         .highlight_style(Style::new().bg(BAR_BG));
     let mut state = ListState::default().with_selected(Some(selected));
 
     f.render_widget(Clear, area);
     f.render_stateful_widget(list, area, &mut state);
+}
+
+fn draw_name_popup(f: &mut Frame, input: &mut TextInput, error: Option<&str>) {
+    let inner = draw_message_box(f, "Simpan Request", Color::Cyan, 4);
+    let [_, name_row, error_row, _] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
+    let [label_area, input_area] =
+        Layout::horizontal([Constraint::Length(6), Constraint::Fill(1)]).areas(name_row);
+    let [_, error_area] =
+        Layout::horizontal([Constraint::Length(6), Constraint::Fill(1)]).areas(error_row);
+
+    let (text, cursor) = input.view(usize::from(input_area.width));
+    f.render_widget(Line::raw("Nama").yellow().bold(), label_area);
+    f.render_widget(
+        Paragraph::new(text).style(Style::new().fg(BAR_FG).bg(BAR_BG)),
+        input_area,
+    );
+    if let Some(error) = error {
+        f.render_widget(Line::from(format!("! {error}")).red().bold(), error_area);
+    }
+    if !input_area.is_empty() {
+        let column = u16::try_from(cursor).unwrap_or(u16::MAX);
+        f.set_cursor_position((input_area.x.saturating_add(column), input_area.y));
+    }
+}
+
+fn draw_unsaved_popup(f: &mut Frame, app: &App) {
+    let inner = draw_message_box(f, "Belum Disimpan", Color::Yellow, 5);
+    let [_, text_area, keys_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    let text = match &app.draft.name {
+        Some(name) => Line::from(vec![
+            Span::raw("Perubahan pada "),
+            Span::raw(cut_to_width(name, 60)).bold(),
+            Span::raw(" belum disimpan."),
+        ]),
+        None => Line::raw("Request baru ini belum disimpan."),
+    };
+    let keys = Line::from(vec![
+        Span::raw("s").bold(),
+        Span::raw(" simpan    "),
+        Span::raw("b").bold(),
+        Span::raw(" buang    "),
+        Span::raw("Esc").bold(),
+        Span::raw(" batal"),
+    ]);
+    f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), text_area);
+    f.render_widget(keys, keys_area);
+}
+
+fn draw_save_failed_popup(f: &mut Frame, message: &str) {
+    let inner = draw_message_box(f, "Gagal Menyimpan", Color::Red, 8);
+    let text = vec![
+        Line::raw(message).red(),
+        Line::default(),
+        Line::raw("Editan masih ada di layar. Tekan Esc untuk kembali."),
+    ];
+    f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), inner);
+}
+
+/// Popup di tengah layar dengan `rows` baris isi. Mengembalikan area isinya.
+fn draw_message_box(f: &mut Frame, title: &str, color: Color, rows: usize) -> Rect {
+    let area = f.area().centered(
+        Constraint::Length(50),
+        Constraint::Length(popup_height(rows)),
+    );
+    let block = popup_block(title, color).padding(Padding::horizontal(2));
+    let inner = block.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+    inner
+}
+
+fn popup_block(title: &str, color: Color) -> Block<'static> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(color))
+        .title(Line::from(vec![
+            Span::raw("─").fg(color),
+            Span::raw(format!(" {title} ")).fg(color).bold(),
+        ]))
 }
 
 /// Kotak panel. Panel yang fokus ditandai `>` di judulnya, jadi tidak bergantung pada warna.

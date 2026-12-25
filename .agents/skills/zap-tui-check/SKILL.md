@@ -30,11 +30,16 @@ bash $T stop                # close everything and delete the temporary data
 | `Tab` / `Shift+Tab` | `Tab` / `BTab` | move focus: URL bar, Collection, Request, Response |
 | `Enter` | `Enter` | in Collection: open the selected request, without sending it |
 | `Ctrl+J` | `C-j` | send the opened request, from any focus. `Enter` in the URL bar does the same |
+| `Ctrl+S` | `C-s` | save. An unnamed request asks for a name first |
+| `Ctrl+N` | `C-n` | new empty request |
 | `Ctrl+E` | `C-e` | choose the environment |
 | `Ctrl+T` | `C-t` | choose the method |
 | `h` / `l` | `h` / `l` | change tab in Request or Response |
 | `Esc` | `Escape` | close the popup, or stop waiting |
 | `Ctrl+C` | `C-c` | quit |
+
+A `*` after the request name marks unsaved edits. Opening another request, `Ctrl+N` and
+`Ctrl+C` then ask first: `s` saves, `b` discards, `Esc` cancels.
 
 Focus starts in the URL bar with an empty, unnamed request. Every letter typed there
 goes into the URL, so press `Tab` before using `j`, `k`, `h` or `l`. To send `echo-get`: `keys C-e j Enter`
@@ -69,7 +74,7 @@ The list is sorted by name: `echo-get`, `echo-post`, `error-500`, `long`, `slow`
 1. The changed behaviour, on screen.
 2. The states it can meet: no response yet, loading, error, long content.
 3. 80x24, 120x34 and a small terminal (60x15) if layout changed.
-4. Quit with `Ctrl+C`: the screen shows `zap exit: 0`. Another code or a panic message is a failure.
+4. Quit with `Ctrl+C` (then `b` if there are unsaved edits): the screen shows `zap exit: 0`. Another code or a panic message is a failure.
 
 Report the screen text you saw for each check. If `tmux` cannot run in your
 sandbox, say the TUI was not verified and list the keys for the user to try.

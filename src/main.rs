@@ -47,9 +47,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         Some(Commands::Save { name }) => {
             if let Some(last) = storage.load_last_request()? {
-                let mut collection = storage.load_collection()?;
-                collection.insert(name.clone(), last);
-                storage.save_collection(&collection)?;
+                storage.update_request(&name, &last)?;
                 println!("Request berhasil disimpan dengan nama: '{}'", name)
             } else {
                 eprintln!("Belum ada request yang pernah dijalankan.");
@@ -89,7 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let environments = storage.load_environment()?;
 
             // Oper data ke UI
-            ui::run_app(saved_requests, environments)?;
+            ui::run_app(storage, saved_requests, environments)?;
         }
     }
 

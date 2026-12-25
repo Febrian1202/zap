@@ -14,7 +14,7 @@ const COLLECTION_FILE: &str = "request.json";
 const ENVIRONMENT_FILE: &str = "environment.json";
 
 // Struct yang akan disimpan/dibaca dari JSON
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct SavedRequest {
     pub method: String,
     pub url: String,
@@ -67,6 +67,39 @@ impl Storage {
     /// Koleksi request, urut nama. File yang belum ada berarti koleksi kosong.
     pub fn load_collection(&self) -> Result<BTreeMap<String, SavedRequest>, ZapError> {
         Ok(read_json(&self.dir.join(COLLECTION_FILE))?.unwrap_or_default())
+    }
+
+    /// Tambah request baru, lalu kembalikan koleksi terbaru. Nama yang kosong atau
+    /// sudah dipakai ditolak. Spasi di tepi nama dibuang.
+    pub fn add_request(
+        &self,
+        name: &str,
+        req: &SavedRequest,
+    ) -> Result<BTreeMap<String, SavedRequest>, ZapError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ZapError::EmptyName);
+        }
+        let mut collection = self.load_collection()?;
+        if collection.contains_key(name) {
+            return Err(ZapError::NameTaken);
+        }
+        collection.insert(name.to_string(), req.clone());
+        self.save_collection(&collection)?;
+        Ok(collection)
+    }
+
+    /// Simpan request dengan nama ini, menggantikan isi lamanya kalau ada, lalu
+    /// kembalikan koleksi terbaru.
+    pub fn update_request(
+        &self,
+        name: &str,
+        req: &SavedRequest,
+    ) -> Result<BTreeMap<String, SavedRequest>, ZapError> {
+        let mut collection = self.load_collection()?;
+        collection.insert(name.to_string(), req.clone());
+        self.save_collection(&collection)?;
+        Ok(collection)
     }
 
     /// Simpan seluruh daftar environment.
@@ -230,6 +263,81 @@ mod tests {
 
         let loaded = storage.load_collection().unwrap();
         assert_eq!(loaded.keys().collect::<Vec<_>>(), ["baru"]);
+    }
+
+    fn names(collection: &BTreeMap<String, SavedRequest>) -> Vec<&str> {
+        collection.keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn added_request_joins_what_is_already_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+
+        storage.add_request("b", &sample_request()).unwrap();
+        // Proses lain, misalnya `zap save`, menulis ke file yang sama.
+        Storage::at(dir.path())
+            .add_request("a", &sample_request())
+            .unwrap();
+        let returned = storage.add_request("  c ", &sample_request()).unwrap();
+
+        assert_eq!(names(&returned), ["a", "b", "c"]);
+        assert_eq!(storage.load_collection().unwrap(), returned);
+    }
+
+    #[test]
+    fn empty_or_taken_name_is_refused_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        storage.add_request("login", &sample_request()).unwrap();
+        let before = fs::read(dir.path().join(COLLECTION_FILE)).unwrap();
+        let mut other = sample_request();
+        other.url = "http://lain.test/".to_string();
+
+        for name in ["", "  "] {
+            let error = storage.add_request(name, &other).unwrap_err();
+            assert!(matches!(error, ZapError::EmptyName), "{error}");
+        }
+        for name in ["login", " login "] {
+            let error = storage.add_request(name, &other).unwrap_err();
+            assert!(matches!(error, ZapError::NameTaken), "{error}");
+        }
+
+        let after = fs::read(dir.path().join(COLLECTION_FILE)).unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn updated_request_replaces_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        storage.add_request("a", &sample_request()).unwrap();
+        storage.add_request("b", &sample_request()).unwrap();
+        let mut edited = sample_request();
+        edited.method = "POST".to_string();
+
+        let returned = storage.update_request("b", &edited).unwrap();
+
+        assert_eq!(returned["a"], sample_request());
+        assert_eq!(returned["b"], edited);
+        assert_eq!(storage.load_collection().unwrap(), returned);
+    }
+
+    #[test]
+    fn saving_a_request_leaves_a_corrupt_collection_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        fs::write(dir.path().join(COLLECTION_FILE), "{rusak").unwrap();
+
+        for result in [
+            storage.add_request("a", &sample_request()),
+            storage.update_request("a", &sample_request()),
+        ] {
+            assert!(matches!(result, Err(ZapError::CorruptFile { .. })));
+        }
+
+        let content = fs::read_to_string(dir.path().join(COLLECTION_FILE)).unwrap();
+        assert_eq!(content, "{rusak");
     }
 
     #[test]

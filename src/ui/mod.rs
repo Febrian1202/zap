@@ -5,13 +5,14 @@ mod view;
 mod wrap;
 
 use crate::core::request::ZapRequest;
-use crate::core::storage::{Environment, SavedRequest};
-use app::{App, AppMode, AppStatus, Focus};
+use crate::core::storage::{Environment, SavedRequest, Storage};
+use app::{App, AppMode, AppStatus, Focus, NextStep};
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyModifiers,
 };
 use crossterm::execute;
 use event::Message;
+use input::TextInput;
 use ratatui::DefaultTerminal;
 use std::io;
 use std::panic;
@@ -23,6 +24,7 @@ const WAITING_TICK: Duration = Duration::from_millis(100);
 
 /// Buka TUI sampai user keluar. Terminal dipulihkan juga saat error dan panic.
 pub fn run_app(
+    storage: Storage,
     saved_requests: Vec<(String, SavedRequest)>,
     environments: Vec<Environment>,
 ) -> io::Result<()> {
@@ -37,7 +39,10 @@ pub fn run_app(
         // Tanpa mode ini, baris baru di teks tempelan terbaca sebagai tombol kirim.
         // Terminal yang tidak mendukungnya tetap bisa dipakai.
         let _ = execute!(io::stdout(), EnableBracketedPaste);
-        event_loop(&mut terminal, App::new(saved_requests, environments))
+        event_loop(
+            &mut terminal,
+            App::new(storage, saved_requests, environments),
+        )
     });
     disable_paste_mode();
     let restored = ratatui::try_restore();
@@ -81,11 +86,11 @@ fn event_loop(terminal: &mut DefaultTerminal, mut app: App) -> io::Result<()> {
 fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::Result<()> {
     match message {
         Message::Input(Event::Key(key)) if key.is_press() => handle_key(app, key, tx),
-        Message::Input(Event::Paste(text)) => {
-            if app.mode == AppMode::Normal && app.focus == Focus::UrlBar {
-                app.draft.url.paste(&text);
-            }
-        }
+        Message::Input(Event::Paste(text)) => match &mut app.mode {
+            AppMode::Normal if app.focus == Focus::UrlBar => app.draft.url.paste(&text),
+            AppMode::NamePopUp { input, .. } => input.paste(&text),
+            _ => {}
+        },
         // Input lain, misalnya perubahan ukuran terminal, cukup memicu gambar ulang.
         Message::Input(_) => {}
         Message::InputFailed(err) => return Err(err),
@@ -98,11 +103,15 @@ fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::
 }
 
 fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
+    app.notice = None;
+
     // Kombinasi Ctrl ditangani terpisah, supaya Ctrl+K tidak terbaca sebagai `k`.
     if key.modifiers.contains(KeyModifiers::CONTROL) {
-        match (key.code, app.mode) {
-            (KeyCode::Char('c'), _) => app.should_quit = true,
+        match (key.code, &app.mode) {
+            (KeyCode::Char('c'), _) => app.request_step(NextStep::Quit),
             (KeyCode::Char('j'), AppMode::Normal) => send_draft(app, tx),
+            (KeyCode::Char('s'), AppMode::Normal) => app.save(None),
+            (KeyCode::Char('n'), AppMode::Normal) => app.request_step(NextStep::New),
             (KeyCode::Char('e'), AppMode::Normal) => app.open_env_popup(),
             (KeyCode::Char('t'), AppMode::Normal) => app.open_method_popup(),
             _ => {}
@@ -110,9 +119,24 @@ fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
         return;
     }
 
-    match app.mode {
-        AppMode::Normal => handle_normal_key(app, key.code, tx),
-        AppMode::EnvPopUp | AppMode::MethodPopUp => handle_popup_key(app, key.code),
+    match (&mut app.mode, key.code) {
+        (AppMode::Normal, code) => handle_normal_key(app, code, tx),
+        (_, KeyCode::Esc) => app.close_popup(),
+        (AppMode::EnvPopUp | AppMode::MethodPopUp, code) => handle_list_popup_key(app, code),
+        (AppMode::NamePopUp { .. }, KeyCode::Enter) => app.submit_name(),
+        (AppMode::NamePopUp { input, error, .. }, code) => {
+            *error = None;
+            edit_text(input, code);
+        }
+        (AppMode::UnsavedPopUp { next }, code) => {
+            let next = next.clone();
+            match code {
+                KeyCode::Char('s') => app.save(Some(next)),
+                KeyCode::Char('b') => app.run_step(next),
+                _ => {}
+            }
+        }
+        (AppMode::SaveFailedPopUp { .. }, _) => {}
     }
 }
 
@@ -121,8 +145,9 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
         KeyCode::Tab => app.focus_next(),
         KeyCode::BackTab => app.focus_previous(),
         KeyCode::Esc => app.stop_waiting(),
+        KeyCode::Enter if app.focus == Focus::UrlBar => send_draft(app, tx),
         // Di URL bar semua huruf adalah isian, bukan tombol pintas.
-        _ if app.focus == Focus::UrlBar => handle_url_key(app, key, tx),
+        _ if app.focus == Focus::UrlBar => edit_text(&mut app.draft.url, key),
         KeyCode::Up | KeyCode::Char('k') => app.move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.move_down(),
         KeyCode::Left | KeyCode::Char('h') => app.tab_left(),
@@ -132,24 +157,21 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
     }
 }
 
-fn handle_url_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
-    let url = &mut app.draft.url;
+fn edit_text(input: &mut TextInput, key: KeyCode) {
     match key {
-        KeyCode::Enter => send_draft(app, tx),
-        KeyCode::Char(character) => url.insert(character),
-        KeyCode::Backspace => url.backspace(),
-        KeyCode::Delete => url.delete(),
-        KeyCode::Left => url.left(),
-        KeyCode::Right => url.right(),
-        KeyCode::Home => url.home(),
-        KeyCode::End => url.end(),
+        KeyCode::Char(character) => input.insert(character),
+        KeyCode::Backspace => input.backspace(),
+        KeyCode::Delete => input.delete(),
+        KeyCode::Left => input.left(),
+        KeyCode::Right => input.right(),
+        KeyCode::Home => input.home(),
+        KeyCode::End => input.end(),
         _ => {}
     }
 }
 
-fn handle_popup_key(app: &mut App, key: KeyCode) {
+fn handle_list_popup_key(app: &mut App, key: KeyCode) {
     match key {
-        KeyCode::Esc => app.close_popup(),
         KeyCode::Up | KeyCode::Char('k') => app.popup_move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.popup_move_down(),
         KeyCode::Enter => app.apply_popup_choice(),

@@ -1,10 +1,11 @@
 use crate::core::error::ZapError;
 use crate::core::request::HttpMethod;
 use crate::core::response::ZapResponse;
-use crate::core::storage::{Environment, SavedRequest};
+use crate::core::storage::{Environment, SavedRequest, Storage};
 use crate::ui::input::TextInput;
 use crate::ui::wrap::WrappedRows;
 use ratatui::widgets::ListState;
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 const ENVIRONMENT_HINT: &str = "Ganti environment dengan ^E.";
@@ -21,11 +22,33 @@ pub enum AppStatus {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum AppMode {
     Normal,
     EnvPopUp,
     MethodPopUp,
+    /// Meminta nama untuk request yang belum pernah disimpan.
+    NamePopUp {
+        input: TextInput,
+        error: Option<String>,
+        next: Option<NextStep>,
+    },
+    /// Menanyakan nasib editan sebelum `next` dijalankan.
+    UnsavedPopUp {
+        next: NextStep,
+    },
+    SaveFailedPopUp {
+        message: String,
+    },
+}
+
+/// Aksi yang membuang isi layar, jadi harus menunggu editan disimpan atau dibuang.
+#[derive(Debug, Clone)]
+pub enum NextStep {
+    // Nama, bukan indeks, karena menyimpan bisa menggeser urutan koleksi.
+    Open(String),
+    New,
+    Quit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,27 +145,41 @@ pub struct Draft {
     pub url: TextInput,
     pub headers: Vec<String>,
     pub body: Option<String>,
+    // Isi saat dibuka atau terakhir disimpan, untuk mengenali editan.
+    original: SavedRequest,
 }
 
 impl Draft {
     fn empty() -> Self {
-        Self {
-            name: None,
-            method: HttpMethod::Get.as_str().to_string(),
-            url: TextInput::default(),
-            headers: Vec::new(),
-            body: None,
-        }
+        Self::new(
+            None,
+            SavedRequest {
+                method: HttpMethod::Get.as_str().to_string(),
+                url: String::new(),
+                headers: Vec::new(),
+                body: None,
+            },
+        )
     }
 
-    fn from_saved(name: &str, saved: &SavedRequest) -> Self {
+    fn new(name: Option<String>, saved: SavedRequest) -> Self {
         Self {
-            name: Some(name.to_string()),
+            name,
             method: saved.method.clone(),
             url: TextInput::new(&saved.url),
             headers: saved.headers.clone(),
             body: saved.body.clone(),
+            original: saved,
         }
+    }
+
+    /// Isi layar berbeda dari yang tersimpan. Dipanggil setiap gambar ulang, jadi
+    /// dibandingkan per bagian tanpa menyalin body.
+    pub fn is_modified(&self) -> bool {
+        self.method != self.original.method
+            || self.url.text() != self.original.url
+            || self.headers != self.original.headers
+            || self.body != self.original.body
     }
 
     /// Isi layar dalam bentuk yang bisa dikirim atau disimpan.
@@ -159,6 +196,8 @@ impl Draft {
 #[derive(Debug)]
 pub struct App {
     pub mode: AppMode,
+    // Pesan singkat di status bar, sampai tombol berikutnya ditekan.
+    pub notice: Option<String>,
     pub should_quit: bool,
     pub focus: Focus,
     pub selected_index: usize,
@@ -169,6 +208,7 @@ pub struct App {
     pub response_tab: ResponseTab,
 
     // Data dari core
+    storage: Storage,
     pub saved_requests: Vec<(String, SavedRequest)>,
     pub active_response: Option<ZapResponse>,
     pub status: AppStatus,
@@ -187,11 +227,13 @@ pub struct App {
 
 impl App {
     pub fn new(
+        storage: Storage,
         saved_requests: Vec<(String, SavedRequest)>,
         environments: Vec<Environment>,
     ) -> Self {
         Self {
             mode: AppMode::Normal,
+            notice: None,
             should_quit: false,
             focus: Focus::UrlBar,
             selected_index: 0,
@@ -199,6 +241,7 @@ impl App {
             draft: Draft::empty(),
             request_tab: RequestTab::Body,
             response_tab: ResponseTab::Body,
+            storage,
             saved_requests,
             active_response: None,
             status: AppStatus::Idle,
@@ -282,13 +325,13 @@ impl App {
 
     pub fn apply_popup_choice(&mut self) {
         match self.mode {
-            AppMode::Normal => {}
             AppMode::EnvPopUp => self.selected_env_index = self.popup_index.checked_sub(1),
             AppMode::MethodPopUp => {
                 if let Some(method) = HttpMethod::ALL.get(self.popup_index) {
                     self.draft.method = method.as_str().to_string();
                 }
             }
+            _ => {}
         }
         self.close_popup();
     }
@@ -300,7 +343,7 @@ impl App {
     pub fn popup_move_down(&mut self) {
         let last = match self.mode {
             AppMode::MethodPopUp => HttpMethod::ALL.len() - 1,
-            AppMode::Normal | AppMode::EnvPopUp => self.environments.len(),
+            _ => self.environments.len(),
         };
         self.popup_index = (self.popup_index + 1).min(last);
     }
@@ -314,9 +357,107 @@ impl App {
     }
 
     pub fn open_selected(&mut self) {
-        if let Some((name, request)) = self.saved_requests.get(self.selected_index) {
-            self.draft = Draft::from_saved(name, request);
+        if let Some((name, _)) = self.saved_requests.get(self.selected_index) {
+            self.request_step(NextStep::Open(name.clone()));
         }
+    }
+
+    /// Jalankan `next`, atau tanyakan dulu kalau ada editan yang akan hilang.
+    pub fn request_step(&mut self, next: NextStep) {
+        if self.draft.is_modified() {
+            self.mode = AppMode::UnsavedPopUp { next };
+        } else {
+            self.run_step(next);
+        }
+    }
+
+    /// Jalankan `next` tanpa bertanya. Editan di layar dibuang.
+    pub fn run_step(&mut self, next: NextStep) {
+        self.mode = AppMode::Normal;
+        match next {
+            NextStep::Open(name) => {
+                let position = self.position_of(&name);
+                if let Some(index) = position
+                    && let Some((_, saved)) = self.saved_requests.get(index)
+                {
+                    self.draft = Draft::new(Some(name), saved.clone());
+                    self.selected_index = index;
+                }
+            }
+            NextStep::New => {
+                self.draft = Draft::empty();
+                self.focus = Focus::UrlBar;
+            }
+            NextStep::Quit => self.should_quit = true,
+        }
+    }
+
+    /// Simpan isi layar, lalu jalankan `next`. Request tanpa nama meminta nama dulu.
+    pub fn save(&mut self, next: Option<NextStep>) {
+        let Some(name) = self.draft.name.clone() else {
+            self.mode = AppMode::NamePopUp {
+                input: TextInput::default(),
+                error: None,
+                next,
+            };
+            return;
+        };
+        if !self.draft.is_modified() {
+            self.notice = Some("Tidak ada perubahan".to_string());
+            return;
+        }
+
+        let saved = self.draft.to_saved();
+        match self.storage.update_request(&name, &saved) {
+            Ok(collection) => self.finish_save(name, saved, collection, next),
+            Err(e) => self.fail_save(&e),
+        }
+    }
+
+    /// Simpan request baru dengan nama dari popup.
+    pub fn submit_name(&mut self) {
+        let AppMode::NamePopUp { input, error, next } = &mut self.mode else {
+            return;
+        };
+        let name = input.text().trim().to_string();
+        let saved = self.draft.to_saved();
+        match self.storage.add_request(&name, &saved) {
+            Ok(collection) => {
+                let next = next.take();
+                self.finish_save(name, saved, collection, next);
+            }
+            Err(e @ (ZapError::EmptyName | ZapError::NameTaken)) => *error = Some(e.to_string()),
+            Err(e) => self.fail_save(&e),
+        }
+    }
+
+    fn finish_save(
+        &mut self,
+        name: String,
+        saved: SavedRequest,
+        collection: BTreeMap<String, SavedRequest>,
+        next: Option<NextStep>,
+    ) {
+        self.saved_requests = collection.into_iter().collect();
+        self.selected_index = self.position_of(&name).unwrap_or(0);
+        self.notice = Some(format!("Tersimpan: {name}"));
+        self.draft.name = Some(name);
+        self.draft.original = saved;
+        self.mode = AppMode::Normal;
+        if let Some(next) = next {
+            self.run_step(next);
+        }
+    }
+
+    // Editan tetap di layar, dan aksi yang menunggu sengaja tidak dilanjutkan.
+    fn fail_save(&mut self, error: &ZapError) {
+        self.mode = AppMode::SaveFailedPopUp {
+            message: error.to_string(),
+        };
+    }
+
+    fn position_of(&self, name: &str) -> Option<usize> {
+        self.saved_requests.iter().position(|(n, _)| n == name)
     }
 
     pub fn move_up(&mut self) {

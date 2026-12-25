@@ -28,6 +28,12 @@ pub enum ZapError {
     #[error("Method tidak dikenali: {0}")]
     UnknownMethod(String),
 
+    #[error("Nama masih kosong")]
+    EmptyName,
+
+    #[error("Nama sudah dipakai")]
+    NameTaken,
+
     #[error("Folder home tidak ditemukan. Isi ZAP_HOME dengan folder data Zap.")]
     HomeNotFound,
 
