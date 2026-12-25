@@ -32,11 +32,14 @@ pub enum AppMode {
     Normal,
     EnvPopUp,
     MethodPopUp,
-    /// Meminta nama untuk request yang belum pernah disimpan.
     NamePopUp {
         input: TextInput,
         error: Option<String>,
-        next: Option<NextStep>,
+        purpose: NamePurpose,
+    },
+    /// Meminta konfirmasi sebelum menghapus request bernama ini.
+    DeletePopUp {
+        name: String,
     },
     /// Menanyakan nasib editan sebelum `next` dijalankan.
     UnsavedPopUp {
@@ -44,6 +47,18 @@ pub enum AppMode {
     },
     SaveFailedPopUp {
         message: String,
+    },
+}
+
+/// Untuk apa nama di popup dipakai.
+#[derive(Debug, Clone)]
+pub enum NamePurpose {
+    /// Menyimpan request yang belum pernah disimpan, lalu menjalankan `next`.
+    Save {
+        next: Option<NextStep>,
+    },
+    Rename {
+        old: String,
     },
 }
 
@@ -194,17 +209,13 @@ pub struct Draft {
 
 impl Draft {
     fn empty() -> Self {
-        Self::new(
-            None,
-            SavedRequest {
-                method: HttpMethod::Get.as_str().to_string(),
-                url: String::new(),
-                query: Vec::new(),
-                headers: Vec::new(),
-                body: None,
-                auth: None,
-            },
-        )
+        Self::new(None, blank_request())
+    }
+
+    /// Lepaskan dari koleksi tanpa mengubah isi layar. Isinya jadi terhitung belum disimpan.
+    fn detach(&mut self) {
+        self.name = None;
+        self.original = blank_request();
     }
 
     fn new(name: Option<String>, saved: SavedRequest) -> Self {
@@ -305,6 +316,17 @@ impl Draft {
         self.headers
             .filled()
             .map(|(name, value)| (name.trim(), value.trim()))
+    }
+}
+
+fn blank_request() -> SavedRequest {
+    SavedRequest {
+        method: HttpMethod::Get.as_str().to_string(),
+        url: String::new(),
+        query: Vec::new(),
+        headers: Vec::new(),
+        body: None,
+        auth: None,
     }
 }
 
@@ -546,7 +568,7 @@ impl App {
             self.mode = AppMode::NamePopUp {
                 input: TextInput::default(),
                 error: None,
-                next,
+                purpose: NamePurpose::Save { next },
             };
             return;
         };
@@ -562,19 +584,84 @@ impl App {
         }
     }
 
-    /// Simpan request baru dengan nama dari popup.
+    /// Simpan request baru, atau ganti nama request, dengan nama dari popup.
     pub fn submit_name(&mut self) {
-        let AppMode::NamePopUp { input, error, next } = &mut self.mode else {
+        let AppMode::NamePopUp { input, purpose, .. } = &self.mode else {
             return;
         };
         let name = input.text().trim().to_string();
-        let saved = self.draft.to_saved();
-        match self.storage.add_request(&name, &saved) {
-            Ok(collection) => {
-                let next = next.take();
-                self.finish_save(name, saved, collection, next);
+        let result = match purpose.clone() {
+            NamePurpose::Save { next } => {
+                let saved = self.draft.to_saved();
+                self.storage
+                    .add_request(&name, &saved)
+                    .map(|collection| self.finish_save(name, saved, collection, next))
             }
-            Err(e @ (ZapError::EmptyName | ZapError::NameTaken)) => *error = Some(e.to_string()),
+            NamePurpose::Rename { old } => self
+                .storage
+                .rename_request(&old, &name)
+                .map(|collection| self.finish_rename(&old, name, collection)),
+        };
+        match (result, &mut self.mode) {
+            (Ok(()), _) => {}
+            (
+                Err(e @ (ZapError::EmptyName | ZapError::NameTaken)),
+                AppMode::NamePopUp { error, .. },
+            ) => *error = Some(e.to_string()),
+            (Err(e), _) => self.fail_save(&e),
+        }
+    }
+
+    pub fn open_rename_popup(&mut self) {
+        if let Some((name, _)) = self.saved_requests.get(self.selected_index) {
+            self.mode = AppMode::NamePopUp {
+                input: TextInput::new(name),
+                error: None,
+                purpose: NamePurpose::Rename { old: name.clone() },
+            };
+        }
+    }
+
+    // Editan di layar tidak disentuh, walaupun yang diganti namanya sedang dibuka.
+    fn finish_rename(
+        &mut self,
+        old: &str,
+        new: String,
+        collection: BTreeMap<String, SavedRequest>,
+    ) {
+        self.saved_requests = collection.into_iter().collect();
+        self.selected_index = self.position_of(&new).unwrap_or(0);
+        self.notice = Some(Notice::info(format!("Nama diganti: {new}")));
+        if self.draft.name.as_deref() == Some(old) {
+            self.draft.name = Some(new);
+        }
+        self.mode = AppMode::Normal;
+    }
+
+    pub fn open_delete_popup(&mut self) {
+        if let Some((name, _)) = self.saved_requests.get(self.selected_index) {
+            self.mode = AppMode::DeletePopUp { name: name.clone() };
+        }
+    }
+
+    /// Hapus request yang disebut di popup konfirmasi.
+    pub fn confirm_delete(&mut self) {
+        let AppMode::DeletePopUp { name } = &self.mode else {
+            return;
+        };
+        let name = name.clone();
+        match self.storage.delete_request(&name) {
+            Ok(collection) => {
+                self.saved_requests = collection.into_iter().collect();
+                // Item berikutnya naik ke posisi ini, kecuali kalau yang terakhir dihapus.
+                let last = self.saved_requests.len().saturating_sub(1);
+                self.selected_index = self.selected_index.min(last);
+                if self.draft.name.as_ref() == Some(&name) {
+                    self.draft.detach();
+                }
+                self.notice = Some(Notice::info(format!("Terhapus: {name}")));
+                self.mode = AppMode::Normal;
+            }
             Err(e) => self.fail_save(&e),
         }
     }
@@ -597,7 +684,7 @@ impl App {
         }
     }
 
-    // Editan tetap di layar, dan aksi yang menunggu sengaja tidak dilanjutkan.
+    // Koleksi dan editan di layar tetap, dan aksi yang menunggu sengaja tidak dilanjutkan.
     fn fail_save(&mut self, error: &ZapError) {
         self.mode = AppMode::SaveFailedPopUp {
             message: error.to_string(),

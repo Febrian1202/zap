@@ -44,6 +44,9 @@ pub enum ZapError {
     #[error("Nama sudah dipakai")]
     NameTaken,
 
+    #[error("Request {0} sudah tidak ada di file koleksi")]
+    RequestNotFound(String),
+
     #[error("Folder home tidak ditemukan. Isi ZAP_HOME dengan folder data Zap.")]
     HomeNotFound,
 

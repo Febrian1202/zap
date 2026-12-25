@@ -122,6 +122,41 @@ impl Storage {
         Ok(collection)
     }
 
+    /// Ganti nama request, lalu kembalikan koleksi terbaru. Nama baru yang kosong atau
+    /// milik request lain ditolak. Spasi di tepi nama baru dibuang.
+    pub fn rename_request(
+        &self,
+        old: &str,
+        new: &str,
+    ) -> Result<BTreeMap<String, SavedRequest>, ZapError> {
+        let new = new.trim();
+        if new.is_empty() {
+            return Err(ZapError::EmptyName);
+        }
+        let mut collection = self.load_collection()?;
+        if new != old && collection.contains_key(new) {
+            return Err(ZapError::NameTaken);
+        }
+        let Some(req) = collection.remove(old) else {
+            return Err(ZapError::RequestNotFound(old.to_string()));
+        };
+        collection.insert(new.to_string(), req);
+        if new != old {
+            self.save_collection(&collection)?;
+        }
+        Ok(collection)
+    }
+
+    /// Hapus request, lalu kembalikan koleksi terbaru. Request yang memang sudah tidak
+    /// ada bukan error, dan file-nya tidak ditulis ulang.
+    pub fn delete_request(&self, name: &str) -> Result<BTreeMap<String, SavedRequest>, ZapError> {
+        let mut collection = self.load_collection()?;
+        if collection.remove(name).is_some() {
+            self.save_collection(&collection)?;
+        }
+        Ok(collection)
+    }
+
     /// Simpan seluruh daftar environment.
     pub fn save_environment(&self, envs: &[Environment]) -> Result<(), ZapError> {
         write_json(&self.dir.join(ENVIRONMENT_FILE), envs)
@@ -348,6 +383,58 @@ mod tests {
     }
 
     #[test]
+    fn renamed_request_leaves_no_copy_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        let mut login = sample_request();
+        login.method = "POST".to_string();
+        storage.add_request("login", &login).unwrap();
+        storage.add_request("profil", &sample_request()).unwrap();
+
+        let returned = storage.rename_request("login", " masuk ").unwrap();
+
+        assert_eq!(names(&returned), ["masuk", "profil"]);
+        assert_eq!(returned["masuk"], login);
+        assert_eq!(storage.load_collection().unwrap(), returned);
+        // Nama yang sama bukan milik request lain, jadi tidak ditolak.
+        assert_eq!(storage.rename_request("masuk", "masuk").unwrap(), returned);
+    }
+
+    #[test]
+    fn refused_rename_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        storage.add_request("login", &sample_request()).unwrap();
+        storage.add_request("profil", &sample_request()).unwrap();
+        let before = fs::read(dir.path().join(COLLECTION_FILE)).unwrap();
+
+        let empty = storage.rename_request("login", "  ").unwrap_err();
+        let taken = storage.rename_request("login", " profil ").unwrap_err();
+        let missing = storage.rename_request("hilang", "baru").unwrap_err();
+
+        assert!(matches!(empty, ZapError::EmptyName), "{empty}");
+        assert!(matches!(taken, ZapError::NameTaken), "{taken}");
+        assert!(matches!(missing, ZapError::RequestNotFound(name) if name == "hilang"));
+        let after = fs::read(dir.path().join(COLLECTION_FILE)).unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn deleted_request_is_gone_and_the_rest_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+        storage.add_request("login", &sample_request()).unwrap();
+        storage.add_request("profil", &sample_request()).unwrap();
+
+        let returned = storage.delete_request("login").unwrap();
+
+        assert_eq!(names(&returned), ["profil"]);
+        assert_eq!(storage.load_collection().unwrap(), returned);
+        assert_eq!(storage.delete_request("login").unwrap(), returned);
+        assert!(storage.delete_request("profil").unwrap().is_empty());
+    }
+
+    #[test]
     fn saving_a_request_leaves_a_corrupt_collection_untouched() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::at(dir.path());
@@ -356,6 +443,8 @@ mod tests {
         for result in [
             storage.add_request("a", &sample_request()),
             storage.update_request("a", &sample_request()),
+            storage.rename_request("a", "b"),
+            storage.delete_request("a"),
         ] {
             assert!(matches!(result, Err(ZapError::CorruptFile { .. })));
         }

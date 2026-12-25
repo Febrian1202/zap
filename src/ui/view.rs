@@ -1,6 +1,6 @@
 //! Semua gambar layar kerja. Satu fungsi kecil untuk tiap bagian.
 
-use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
+use super::app::{App, AppMode, AppStatus, Focus, NamePurpose, RequestTab, ResponseTab};
 use super::auth::{AuthEditor, AuthKind};
 use super::body::BodyEditor;
 use super::input::TextInput;
@@ -47,7 +47,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         AppMode::Normal => {}
         AppMode::EnvPopUp => draw_env_popup(f, app),
         AppMode::MethodPopUp => draw_method_popup(f, app),
-        AppMode::NamePopUp { input, error, .. } => draw_name_popup(f, input, error.as_deref()),
+        AppMode::NamePopUp {
+            input,
+            error,
+            purpose,
+        } => {
+            let title = match purpose {
+                NamePurpose::Save { .. } => "Simpan Request",
+                NamePurpose::Rename { .. } => "Ganti Nama",
+            };
+            draw_name_popup(f, title, input, error.as_deref());
+        }
+        AppMode::DeletePopUp { name } => draw_delete_popup(f, name),
         AppMode::UnsavedPopUp { .. } => draw_unsaved_popup(f, app),
         AppMode::SaveFailedPopUp { message } => draw_save_failed_popup(f, message),
     }
@@ -112,7 +123,10 @@ fn draw_collection(f: &mut Frame, app: &mut App, area: Rect) {
             Line::default(),
             Line::raw("Belum ada request."),
             Line::default(),
-            Line::raw("Kirim dengan zap req, lalu simpan dengan zap save <nama>.").fg(DIM),
+            Line::from(vec![
+                Span::raw("^S").bold(),
+                Span::raw(" menyimpan yang sedang dibuka.").fg(DIM),
+            ]),
         ];
         let paragraph = Paragraph::new(text)
             .wrap(Wrap { trim: false })
@@ -524,6 +538,7 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         AppMode::UnsavedPopUp { .. } => {
             return vec![("s", "simpan"), ("b", "buang"), ("Esc", "batal")];
         }
+        AppMode::DeletePopUp { .. } => return vec![("y", "hapus"), ("Esc", "batal")],
         AppMode::SaveFailedPopUp { .. } => return vec![("Esc", "tutup")],
     }
 
@@ -535,7 +550,12 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         Focus::UrlBar => {}
         Focus::Collection => {
             if !app.saved_requests.is_empty() {
-                hints.extend([("Enter", "buka"), ("j/k", "pilih")]);
+                hints.extend([
+                    ("Enter", "buka"),
+                    ("j/k", "pilih"),
+                    ("d", "hapus"),
+                    ("r", "ganti nama"),
+                ]);
             }
         }
         Focus::Request => {
@@ -633,8 +653,8 @@ fn draw_popup(f: &mut Frame, area: Rect, title: &str, rows: Vec<Span>, selected:
     f.render_stateful_widget(list, area, &mut state);
 }
 
-fn draw_name_popup(f: &mut Frame, input: &mut TextInput, error: Option<&str>) {
-    let inner = draw_message_box(f, "Simpan Request", Color::Cyan, 4);
+fn draw_name_popup(f: &mut Frame, title: &str, input: &mut TextInput, error: Option<&str>) {
+    let inner = draw_message_box(f, title, Color::Cyan, 4);
     let [_, name_row, error_row, _] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
     let [label_area, input_area] =
         Layout::horizontal([Constraint::Length(6), Constraint::Fill(1)]).areas(name_row);
@@ -685,12 +705,36 @@ fn draw_unsaved_popup(f: &mut Frame, app: &App) {
     f.render_widget(keys, keys_area);
 }
 
+fn draw_delete_popup(f: &mut Frame, name: &str) {
+    let inner = draw_message_box(f, "Hapus Request", Color::Red, 5);
+    let [_, text_area, keys_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    let text = Line::from(vec![
+        Span::raw("Hapus "),
+        Span::raw(cut_to_width(name, 60)).bold(),
+        Span::raw("? Tidak bisa dibatalkan."),
+    ]);
+    let keys = Line::from(vec![
+        Span::raw("y").bold(),
+        Span::raw(" hapus    "),
+        Span::raw("Esc").bold(),
+        Span::raw(" batal"),
+    ]);
+    f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), text_area);
+    f.render_widget(keys, keys_area);
+}
+
 fn draw_save_failed_popup(f: &mut Frame, message: &str) {
     let inner = draw_message_box(f, "Gagal Menyimpan", Color::Red, 8);
     let text = vec![
         Line::raw(message).red(),
         Line::default(),
-        Line::raw("Editan masih ada di layar. Tekan Esc untuk kembali."),
+        Line::raw("Isi layar tidak berubah. Tekan Esc untuk kembali."),
     ];
     f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), inner);
 }

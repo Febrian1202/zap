@@ -156,7 +156,9 @@ fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
                 _ => {}
             }
         }
-        (AppMode::SaveFailedPopUp { .. }, _) => {}
+        // Enter sengaja tidak menghapus, supaya tidak terpencet.
+        (AppMode::DeletePopUp { .. }, KeyCode::Char('y')) => app.confirm_delete(),
+        (AppMode::DeletePopUp { .. } | AppMode::SaveFailedPopUp { .. }, _) => {}
     }
 }
 
@@ -181,6 +183,8 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
         KeyCode::Left | KeyCode::Char('h') => app.tab_left(),
         KeyCode::Right | KeyCode::Char('l') => app.tab_right(),
         KeyCode::Enter if app.focus == Focus::Collection => app.open_selected(),
+        KeyCode::Char('d') if app.focus == Focus::Collection => app.open_delete_popup(),
+        KeyCode::Char('r') if app.focus == Focus::Collection => app.open_rename_popup(),
         KeyCode::Char('y') => {
             if let Some((tab, text)) = app.text_to_copy() {
                 event::spawn_copy(tx.clone(), tab, text);

@@ -37,6 +37,7 @@ bash $T stop                # close everything and delete the temporary data
 | `Ctrl+T` | `C-t` | choose the method |
 | `h` / `l` | `h` / `l` | change tab in Request or Response. On the first row of Auth: change the auth type |
 | `Enter` | `Enter` | on the Request tabs: enter the tab content. In Auth: next field. In the table: name, value, next row. In the editor: new line, so leave it with `Tab` or `Shift+Tab` |
+| `d` / `r` | `d` / `r` | in Collection: delete (then `y` confirms) or rename the selected request |
 | `y` | `y` | outside text fields: copy the whole active Response tab |
 | `Ctrl+D` | `C-d` | in the table: delete the row |
 | `Esc` | `Escape` | close the popup, or stop waiting |
