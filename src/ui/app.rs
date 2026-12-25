@@ -1,6 +1,8 @@
 use crate::core::error::ZapError;
+use crate::core::request::HttpMethod;
 use crate::core::response::ZapResponse;
 use crate::core::storage::{Environment, SavedRequest};
+use crate::ui::input::TextInput;
 use crate::ui::wrap::WrappedRows;
 use ratatui::widgets::ListState;
 use std::time::Instant;
@@ -19,10 +21,11 @@ pub enum AppStatus {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
     Normal,
     EnvPopUp,
+    MethodPopUp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,11 +112,48 @@ impl ResponseTab {
     }
 }
 
-/// Salinan kerja dari request yang sedang dibuka, terpisah dari koleksi.
+/// Request yang sedang tampil di layar, terpisah dari koleksi.
 #[derive(Debug)]
-pub struct OpenedRequest {
-    pub name: String,
-    pub request: SavedRequest,
+pub struct Draft {
+    // `None` berarti belum pernah disimpan.
+    pub name: Option<String>,
+    // Tetap teks, karena file koleksi bisa berisi method yang tidak dikenal.
+    pub method: String,
+    pub url: TextInput,
+    pub headers: Vec<String>,
+    pub body: Option<String>,
+}
+
+impl Draft {
+    fn empty() -> Self {
+        Self {
+            name: None,
+            method: HttpMethod::Get.as_str().to_string(),
+            url: TextInput::default(),
+            headers: Vec::new(),
+            body: None,
+        }
+    }
+
+    fn from_saved(name: &str, saved: &SavedRequest) -> Self {
+        Self {
+            name: Some(name.to_string()),
+            method: saved.method.clone(),
+            url: TextInput::new(&saved.url),
+            headers: saved.headers.clone(),
+            body: saved.body.clone(),
+        }
+    }
+
+    /// Isi layar dalam bentuk yang bisa dikirim atau disimpan.
+    pub fn to_saved(&self) -> SavedRequest {
+        SavedRequest {
+            method: self.method.clone(),
+            url: self.url.text().to_string(),
+            headers: self.headers.clone(),
+            body: self.body.clone(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -124,7 +164,7 @@ pub struct App {
     pub selected_index: usize,
     // Menyimpan posisi gulir Collection di antara dua gambar ulang.
     pub collection_state: ListState,
-    pub opened: Option<OpenedRequest>,
+    pub draft: Draft,
     pub request_tab: RequestTab,
     pub response_tab: ResponseTab,
 
@@ -142,7 +182,7 @@ pub struct App {
 
     pub environments: Vec<Environment>,
     pub selected_env_index: Option<usize>,
-    pub popup_scroll_index: usize,
+    pub popup_index: usize,
 }
 
 impl App {
@@ -156,7 +196,7 @@ impl App {
             focus: Focus::UrlBar,
             selected_index: 0,
             collection_state: ListState::default(),
-            opened: None,
+            draft: Draft::empty(),
             request_tab: RequestTab::Body,
             response_tab: ResponseTab::Body,
             saved_requests,
@@ -168,7 +208,7 @@ impl App {
             max_scroll: 0,
             environments,
             selected_env_index: None,
-            popup_scroll_index: 0,
+            popup_index: 0,
         }
     }
 
@@ -222,32 +262,47 @@ impl App {
         }
     }
 
-    // Function helper untuk popup
     pub fn open_env_popup(&mut self) {
         // Baris pertama popup adalah "None".
-        self.popup_scroll_index = self.selected_env_index.map_or(0, |idx| idx + 1);
+        self.popup_index = self.selected_env_index.map_or(0, |idx| idx + 1);
         self.mode = AppMode::EnvPopUp;
     }
 
-    pub fn close_env_popup(&mut self) {
+    pub fn open_method_popup(&mut self) {
+        self.popup_index = HttpMethod::ALL
+            .iter()
+            .position(|method| method.as_str().eq_ignore_ascii_case(&self.draft.method))
+            .unwrap_or(0);
+        self.mode = AppMode::MethodPopUp;
+    }
+
+    pub fn close_popup(&mut self) {
         self.mode = AppMode::Normal;
     }
 
     pub fn apply_popup_choice(&mut self) {
-        self.selected_env_index = self.popup_scroll_index.checked_sub(1);
-        self.close_env_popup();
+        match self.mode {
+            AppMode::Normal => {}
+            AppMode::EnvPopUp => self.selected_env_index = self.popup_index.checked_sub(1),
+            AppMode::MethodPopUp => {
+                if let Some(method) = HttpMethod::ALL.get(self.popup_index) {
+                    self.draft.method = method.as_str().to_string();
+                }
+            }
+        }
+        self.close_popup();
     }
 
     pub fn popup_move_up(&mut self) {
-        if self.popup_scroll_index > 0 {
-            self.popup_scroll_index -= 1;
-        }
+        self.popup_index = self.popup_index.saturating_sub(1);
     }
 
     pub fn popup_move_down(&mut self) {
-        if self.popup_scroll_index < self.environments.len() {
-            self.popup_scroll_index += 1;
-        }
+        let last = match self.mode {
+            AppMode::MethodPopUp => HttpMethod::ALL.len() - 1,
+            AppMode::Normal | AppMode::EnvPopUp => self.environments.len(),
+        };
+        self.popup_index = (self.popup_index + 1).min(last);
     }
 
     pub fn focus_next(&mut self) {
@@ -260,10 +315,7 @@ impl App {
 
     pub fn open_selected(&mut self) {
         if let Some((name, request)) = self.saved_requests.get(self.selected_index) {
-            self.opened = Some(OpenedRequest {
-                name: name.clone(),
-                request: request.clone(),
-            });
+            self.draft = Draft::from_saved(name, request);
         }
     }
 

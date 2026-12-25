@@ -1,15 +1,20 @@
 pub mod app;
 mod event;
+mod input;
 mod view;
 mod wrap;
 
 use crate::core::request::ZapRequest;
 use crate::core::storage::{Environment, SavedRequest};
 use app::{App, AppMode, AppStatus, Focus};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyModifiers,
+};
+use crossterm::execute;
 use event::Message;
 use ratatui::DefaultTerminal;
 use std::io;
+use std::panic;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -21,10 +26,26 @@ pub fn run_app(
     saved_requests: Vec<(String, SavedRequest)>,
     environments: Vec<Environment>,
 ) -> io::Result<()> {
-    let result = ratatui::try_init()
-        .and_then(|mut terminal| event_loop(&mut terminal, App::new(saved_requests, environments)));
+    // Dipasang sebelum hook Ratatui, supaya keduanya jalan saat panic.
+    let default_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        disable_paste_mode();
+        default_hook(info);
+    }));
+
+    let result = ratatui::try_init().and_then(|mut terminal| {
+        // Tanpa mode ini, baris baru di teks tempelan terbaca sebagai tombol kirim.
+        // Terminal yang tidak mendukungnya tetap bisa dipakai.
+        let _ = execute!(io::stdout(), EnableBracketedPaste);
+        event_loop(&mut terminal, App::new(saved_requests, environments))
+    });
+    disable_paste_mode();
     let restored = ratatui::try_restore();
     result.and(restored)
+}
+
+fn disable_paste_mode() {
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
 }
 
 fn event_loop(terminal: &mut DefaultTerminal, mut app: App) -> io::Result<()> {
@@ -60,6 +81,11 @@ fn event_loop(terminal: &mut DefaultTerminal, mut app: App) -> io::Result<()> {
 fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::Result<()> {
     match message {
         Message::Input(Event::Key(key)) if key.is_press() => handle_key(app, key, tx),
+        Message::Input(Event::Paste(text)) => {
+            if app.mode == AppMode::Normal && app.focus == Focus::UrlBar {
+                app.draft.url.paste(&text);
+            }
+        }
         // Input lain, misalnya perubahan ukuran terminal, cukup memicu gambar ulang.
         Message::Input(_) => {}
         Message::InputFailed(err) => return Err(err),
@@ -76,8 +102,9 @@ fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         match (key.code, app.mode) {
             (KeyCode::Char('c'), _) => app.should_quit = true,
-            (KeyCode::Char('j'), AppMode::Normal) => send_opened(app, tx),
+            (KeyCode::Char('j'), AppMode::Normal) => send_draft(app, tx),
             (KeyCode::Char('e'), AppMode::Normal) => app.open_env_popup(),
+            (KeyCode::Char('t'), AppMode::Normal) => app.open_method_popup(),
             _ => {}
         }
         return;
@@ -85,7 +112,7 @@ fn handle_key(app: &mut App, key: KeyEvent, tx: &Sender<Message>) {
 
     match app.mode {
         AppMode::Normal => handle_normal_key(app, key.code, tx),
-        AppMode::EnvPopUp => handle_popup_key(app, key.code),
+        AppMode::EnvPopUp | AppMode::MethodPopUp => handle_popup_key(app, key.code),
     }
 }
 
@@ -93,23 +120,36 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
     match key {
         KeyCode::Tab => app.focus_next(),
         KeyCode::BackTab => app.focus_previous(),
+        KeyCode::Esc => app.stop_waiting(),
+        // Di URL bar semua huruf adalah isian, bukan tombol pintas.
+        _ if app.focus == Focus::UrlBar => handle_url_key(app, key, tx),
         KeyCode::Up | KeyCode::Char('k') => app.move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.move_down(),
         KeyCode::Left | KeyCode::Char('h') => app.tab_left(),
         KeyCode::Right | KeyCode::Char('l') => app.tab_right(),
-        KeyCode::Enter => match app.focus {
-            Focus::UrlBar => send_opened(app, tx),
-            Focus::Collection => app.open_selected(),
-            Focus::Request | Focus::Response => {}
-        },
-        KeyCode::Esc => app.stop_waiting(),
+        KeyCode::Enter if app.focus == Focus::Collection => app.open_selected(),
+        _ => {}
+    }
+}
+
+fn handle_url_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
+    let url = &mut app.draft.url;
+    match key {
+        KeyCode::Enter => send_draft(app, tx),
+        KeyCode::Char(character) => url.insert(character),
+        KeyCode::Backspace => url.backspace(),
+        KeyCode::Delete => url.delete(),
+        KeyCode::Left => url.left(),
+        KeyCode::Right => url.right(),
+        KeyCode::Home => url.home(),
+        KeyCode::End => url.end(),
         _ => {}
     }
 }
 
 fn handle_popup_key(app: &mut App, key: KeyCode) {
     match key {
-        KeyCode::Esc => app.close_env_popup(),
+        KeyCode::Esc => app.close_popup(),
         KeyCode::Up | KeyCode::Char('k') => app.popup_move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.popup_move_down(),
         KeyCode::Enter => app.apply_popup_choice(),
@@ -117,17 +157,8 @@ fn handle_popup_key(app: &mut App, key: KeyCode) {
     }
 }
 
-fn send_opened(app: &mut App, tx: &Sender<Message>) {
-    let Some(opened) = &app.opened else {
-        app.status = AppStatus::Error {
-            message: "Belum ada request yang dibuka. Pilih di Collection, lalu tekan Enter."
-                .to_string(),
-            hint: None,
-        };
-        return;
-    };
-
-    let request = ZapRequest::try_from(&opened.request);
+fn send_draft(app: &mut App, tx: &Sender<Message>) {
+    let request = ZapRequest::try_from(&app.draft.to_saved());
     let id = app.begin_request();
     match request {
         Ok(request) => {

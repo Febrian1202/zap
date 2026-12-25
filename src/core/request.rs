@@ -25,8 +25,8 @@ impl HttpMethod {
         Self::Get,
         Self::Post,
         Self::Put,
-        Self::Delete,
         Self::Patch,
+        Self::Delete,
         Self::Head,
         Self::Options,
     ];
@@ -98,7 +98,7 @@ impl ZapRequest {
         let client = Client::new();
 
         // Substitusi URL
-        let resolved_url = substitute_variables(&self.url, active_env)?;
+        let resolved_url = parse_url(&substitute_variables(&self.url, active_env)?)?;
 
         // Parsing text headers ("Key : Value") jadi reqwest HeaderMap
         let mut header_map = HeaderMap::new();
@@ -128,7 +128,7 @@ impl ZapRequest {
 
         // Rakit request
         let mut req_builder = client
-            .request(self.method.into(), &resolved_url)
+            .request(self.method.into(), resolved_url)
             .headers(header_map);
 
         // Tambahkan body kalau user masukom flag -d
@@ -140,6 +140,26 @@ impl ZapRequest {
         let started = Instant::now();
         ZapResponse::from_reqwest(req_builder.send()?, started)
     }
+}
+
+fn parse_url(url: &str) -> Result<reqwest::Url, ZapError> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err(ZapError::EmptyUrl);
+    }
+
+    // Tanpa cek ini, `localhost:3000` terbaca sebagai URL dengan skema `localhost`.
+    let has_scheme = ["http://", "https://"].iter().any(|scheme| {
+        url.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    });
+    if !has_scheme {
+        return Err(ZapError::InvalidUrl(
+            "harus diawali http:// atau https://".to_string(),
+        ));
+    }
+
+    reqwest::Url::parse(url).map_err(|e| ZapError::InvalidUrl(e.to_string()))
 }
 
 // Unit test untuk request.rs
@@ -290,6 +310,30 @@ mod tests {
         let error = get(&url).send(None).unwrap_err();
 
         assert!(matches!(error, ZapError::ReadBody(_)), "{error}");
+    }
+
+    #[test]
+    fn empty_url_is_an_error() {
+        for url in ["", "  "] {
+            let error = get(url).send(None).unwrap_err();
+            assert!(matches!(error, ZapError::EmptyUrl), "{error}");
+        }
+    }
+
+    #[test]
+    fn invalid_url_is_an_error_with_a_reason() {
+        for (url, reason) in [
+            ("example.test/api", "http://"),
+            // `Url::parse` menganggap `localhost` di sini sebagai nama skema.
+            ("localhost:3000/api", "http://"),
+            ("ftp://example.test/", "http://"),
+            ("http://", "host"),
+            ("http://example.test:99999/", "port"),
+        ] {
+            let error = get(url).send(None).unwrap_err();
+            assert!(matches!(error, ZapError::InvalidUrl(_)), "{url}: {error}");
+            assert!(error.to_string().contains(reason), "{url}: {error}");
+        }
     }
 
     #[test]

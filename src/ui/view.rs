@@ -2,6 +2,7 @@
 
 use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
 use super::wrap::WrappedRows;
+use crate::core::request::HttpMethod;
 use crate::core::storage::SavedRequest;
 use ratatui::{
     Frame,
@@ -38,12 +39,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_response(f, app, response_area);
     draw_status_bar(f, app, status_area);
 
-    if let AppMode::EnvPopUp = app.mode {
-        draw_env_popup(f, app);
+    match app.mode {
+        AppMode::Normal => {}
+        AppMode::EnvPopUp => draw_env_popup(f, app),
+        AppMode::MethodPopUp => draw_method_popup(f, app),
     }
 }
 
-fn draw_url_bar(f: &mut Frame, app: &App, area: Rect) {
+fn draw_url_bar(f: &mut Frame, app: &mut App, area: Rect) {
     let (label, label_width) = match app.status {
         AppStatus::Loading { .. } => ("Mengirim", 8),
         _ => ("Kirim", 5),
@@ -52,28 +55,41 @@ fn draw_url_bar(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(label_width + 3)]).areas(area);
 
-    let saved = app.opened.as_ref().map(|opened| &opened.request);
-    let method = saved.map_or_else(|| "GET".to_string(), |s| s.method.to_ascii_uppercase());
-    let marker = if app.focus == Focus::UrlBar {
-        "> "
-    } else {
-        "  "
-    };
-    let url = match saved {
-        Some(saved) => Span::raw(saved.url.as_str()),
-        None => Span::raw("Belum ada request yang dibuka").fg(BAR_DIM),
-    };
-    let line = Line::from(vec![
+    let focused = app.focus == Focus::UrlBar;
+    let marker = if focused { "> " } else { "  " };
+    let method = app.draft.method.to_ascii_uppercase();
+    let color = method_color(&method);
+    let method = Line::from(vec![
         Span::raw(marker).yellow().bold(),
         Span::raw(format!("{:<8} ", format!("{method} ▾")))
-            .fg(method_color(&method))
+            .fg(color)
             .bold(),
-        url,
     ]);
+    let [method_area, url_area] = Layout::horizontal([
+        Constraint::Length(u16::try_from(method.width()).unwrap_or(u16::MAX)),
+        Constraint::Fill(1),
+    ])
+    .areas(left);
+
+    let (url, cursor) = if focused {
+        app.draft.url.view(usize::from(url_area.width))
+    } else {
+        (app.draft.url.text(), 0)
+    };
+    let url = if url.is_empty() {
+        Span::raw("Ketik URL").fg(BAR_DIM)
+    } else {
+        Span::raw(url)
+    };
 
     let bar = Style::new().fg(BAR_FG).bg(BAR_BG);
     f.buffer_mut().set_style(area, bar);
-    f.render_widget(line, left);
+    f.render_widget(method, method_area);
+    f.render_widget(url, url_area);
+    if focused && app.mode == AppMode::Normal && !url_area.is_empty() {
+        let column = u16::try_from(cursor).unwrap_or(u16::MAX);
+        f.set_cursor_position((url_area.x.saturating_add(column), url_area.y));
+    }
     f.render_widget(
         Line::from(vec![Span::raw(" "), Span::raw(label).cyan().bold()]),
         right,
@@ -156,11 +172,9 @@ fn cut_to_width(text: &str, width: usize) -> String {
 }
 
 fn draw_request(f: &mut Frame, app: &App, area: Rect) {
-    let mut title = vec![Span::raw("Request")];
-    if let Some(opened) = &app.opened {
-        title.push(Span::raw(" · "));
-        title.push(Span::raw(opened.name.as_str()));
-    }
+    let draft = &app.draft;
+    let name = draft.name.as_deref().unwrap_or("tanpa nama");
+    let title = vec![Span::raw("Request · "), Span::raw(name)];
     let block = panel(title, app.focus == Focus::Request).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -171,29 +185,27 @@ fn draw_request(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(tab_row(&tabs), tabs_area);
 
     let content_area = indented(content_area);
-    let saved = app.opened.as_ref().map(|opened| &opened.request);
-    match (app.request_tab, saved) {
-        (RequestTab::Query | RequestTab::Auth, _) => {
+    match app.request_tab {
+        RequestTab::Query | RequestTab::Auth => {
             f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
         }
-        (RequestTab::Headers, Some(saved)) if saved.headers.is_empty() => {
+        RequestTab::Headers if draft.headers.is_empty() => {
             f.render_widget(Line::raw("Tidak ada header.").fg(DIM), content_area);
         }
-        (RequestTab::Headers, Some(saved)) => {
-            let lines: Vec<Line> = saved
+        RequestTab::Headers => {
+            let lines: Vec<Line> = draft
                 .headers
                 .iter()
                 .map(|header| Line::raw(header.as_str()))
                 .collect();
             f.render_widget(Paragraph::new(lines), content_area);
         }
-        (RequestTab::Body, Some(saved)) => match saved.body.as_deref() {
+        RequestTab::Body => match draft.body.as_deref() {
             Some(body) if !body.is_empty() => {
                 f.render_widget(Paragraph::new(body), content_area);
             }
             _ => f.render_widget(Line::raw("Tidak ada body.").fg(DIM), content_area),
         },
-        (RequestTab::Headers | RequestTab::Body, None) => {}
     }
 }
 
@@ -318,7 +330,7 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
 /// Tombol yang berlaku saat ini, dari yang paling penting.
 fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
-    if let AppMode::EnvPopUp = app.mode {
+    if app.mode != AppMode::Normal {
         return vec![("j/k", "pilih"), ("Enter", "pakai"), ("Esc", "batal")];
     }
 
@@ -327,7 +339,16 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         hints.push(("Esc", "berhenti menunggu"));
     }
     match app.focus {
-        Focus::UrlBar => {}
+        Focus::UrlBar => {
+            hints.extend([
+                ("^J", "kirim"),
+                ("^T", "method"),
+                ("^E", "env"),
+                ("Tab", "pindah"),
+                ("^C", "keluar"),
+            ]);
+            return hints;
+        }
         Focus::Collection => {
             if !app.saved_requests.is_empty() {
                 hints.extend([("Enter", "buka"), ("j/k", "pilih")]);
@@ -353,38 +374,60 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
 }
 
 fn draw_env_popup(f: &mut Frame, app: &App) {
-    let names = std::iter::once("None").chain(app.environments.iter().map(|e| e.name.as_str()));
-    let items: Vec<ListItem> = names
+    let names: Vec<Span> = std::iter::once("None")
+        .chain(app.environments.iter().map(|e| e.name.as_str()))
+        .map(Span::raw)
+        .collect();
+    let area = f.area().centered(
+        Constraint::Length(40),
+        Constraint::Length(popup_height(names.len())),
+    );
+    draw_popup(f, area, "Pilih Environment", names, app.popup_index);
+}
+
+fn draw_method_popup(f: &mut Frame, app: &App) {
+    let names: Vec<Span> = HttpMethod::ALL
+        .iter()
+        .map(|method| Span::raw(method.as_str()).fg(method_color(method.as_str())))
+        .collect();
+    // Tepat di bawah method di URL bar.
+    let area = Rect::new(0, 1, 16, popup_height(names.len())).intersection(f.area());
+    draw_popup(f, area, "Method", names, app.popup_index);
+}
+
+/// Tinggi popup untuk `rows` baris, termasuk border.
+fn popup_height(rows: usize) -> u16 {
+    u16::try_from(rows + 2).unwrap_or(u16::MAX)
+}
+
+fn draw_popup(f: &mut Frame, area: Rect, title: &str, rows: Vec<Span>, selected: usize) {
+    let items: Vec<ListItem> = rows
+        .into_iter()
         .enumerate()
         .map(|(i, name)| {
-            let line = if i == app.popup_scroll_index {
+            let line = if i == selected {
                 Line::from(vec![
                     Span::raw(" > ").yellow().bold(),
-                    Span::raw(name).fg(BAR_FG).bold(),
+                    name.fg(BAR_FG).bold(),
                 ])
             } else {
-                Line::from(vec![Span::raw("   "), Span::raw(name)])
+                Line::from(vec![Span::raw("   "), name])
             };
             ListItem::new(line)
         })
         .collect();
 
-    // Dua baris tambahan untuk border.
-    let height = u16::try_from(items.len() + 2).unwrap_or(u16::MAX);
-    let area = f
-        .area()
-        .centered(Constraint::Length(40), Constraint::Length(height));
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().cyan())
         .title(Line::from(vec![
             Span::raw("─").cyan(),
-            Span::raw(" Pilih Environment ").cyan().bold(),
+            Span::raw(format!(" {title} ")).cyan().bold(),
         ]));
     let list = List::new(items)
         .block(block)
         .highlight_style(Style::new().bg(BAR_BG));
-    let mut state = ListState::default().with_selected(Some(app.popup_scroll_index));
+    let mut state = ListState::default().with_selected(Some(selected));
 
     f.render_widget(Clear, area);
     f.render_stateful_widget(list, area, &mut state);

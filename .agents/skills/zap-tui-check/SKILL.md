@@ -31,11 +31,13 @@ bash $T stop                # close everything and delete the temporary data
 | `Enter` | `Enter` | in Collection: open the selected request, without sending it |
 | `Ctrl+J` | `C-j` | send the opened request, from any focus. `Enter` in the URL bar does the same |
 | `Ctrl+E` | `C-e` | choose the environment |
+| `Ctrl+T` | `C-t` | choose the method |
 | `h` / `l` | `h` / `l` | change tab in Request or Response |
 | `Esc` | `Escape` | close the popup, or stop waiting |
 | `Ctrl+C` | `C-c` | quit |
 
-Focus starts in the URL bar with no request open. To send `echo-get`: `keys C-e j Enter`
+Focus starts in the URL bar with an empty, unnamed request. Every letter typed there
+goes into the URL, so press `Tab` before using `j`, `k`, `h` or `l`. To send `echo-get`: `keys C-e j Enter`
 selects `dev`, `keys Tab` moves to Collection, where `echo-get` is selected
 first, then `keys Enter C-j`. The focused panel has `>` before its title, and
 the active tab is in brackets.

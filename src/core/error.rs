@@ -19,6 +19,12 @@ pub enum ZapError {
     #[error("{{{{{0}}}}} butuh environment, request tidak dikirim")]
     EnvironmentNotSelected(String),
 
+    #[error("URL masih kosong, request tidak dikirim")]
+    EmptyUrl,
+
+    #[error("URL tidak valid, request tidak dikirim: {0}")]
+    InvalidUrl(String),
+
     #[error("Method tidak dikenali: {0}")]
     UnknownMethod(String),
 
