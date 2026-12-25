@@ -1,3 +1,4 @@
+use crate::core::error::ZapError;
 use crate::core::request::ZapRequest;
 use crate::core::response::ZapResponse;
 use crate::core::storage::Environment;
@@ -14,7 +15,7 @@ pub enum Message {
     InputFailed(io::Error),
     Response {
         id: u64,
-        result: Result<ZapResponse, String>,
+        result: Result<ZapResponse, ZapError>,
     },
     WorkerPanicked,
 }
@@ -42,9 +43,7 @@ pub fn spawn_request(
     environment: Option<Environment>,
 ) {
     spawn_worker(tx, move |tx| {
-        let result = request
-            .send(environment.as_ref())
-            .map_err(|e| e.to_string());
+        let result = request.send(environment.as_ref());
         let _ = tx.send(Message::Response { id, result });
     });
 }

@@ -14,14 +14,31 @@ Run it from the repository root:
 ```bash
 T=.agents/skills/zap-tui-check/scripts/tui.sh
 bash $T start               # build, start stub server, open Zap, print the screen
-bash $T keys j Enter        # send keys (tmux names: Enter Tab Escape Up Down), print the screen
+bash $T keys Tab j Enter    # send keys (tmux names: Enter Tab BTab Escape Up Down C-j), print the screen
 bash $T wait "200 OK"       # poll up to 10 s for text; exits 1 if it never appears
 bash $T screen              # print the screen again
-bash $T colors              # same, with ANSI codes: panel focus shows only as border colour
+bash $T colors              # same, with ANSI codes, for checking colours
 bash $T stop                # close everything and delete the temporary data
 ```
 
 `COLS=60 ROWS=15 bash $T start` opens a small terminal.
+
+## Keys
+
+| Key | tmux name | Action |
+|---|---|---|
+| `Tab` / `Shift+Tab` | `Tab` / `BTab` | move focus: URL bar, Collection, Request, Response |
+| `Enter` | `Enter` | in Collection: open the selected request, without sending it |
+| `Ctrl+J` | `C-j` | send the opened request, from any focus. `Enter` in the URL bar does the same |
+| `Ctrl+E` | `C-e` | choose the environment |
+| `h` / `l` | `h` / `l` | change tab in Request or Response |
+| `Esc` | `Escape` | close the popup, or stop waiting |
+| `Ctrl+C` | `C-c` | quit |
+
+Focus starts in the URL bar with no request open. To send `echo-get`: `keys C-e j Enter`
+selects `dev`, `keys Tab` moves to Collection, `keys j` until `> echo-get` is
+selected, then `keys Enter C-j`. The focused panel has `>` before its title, and
+the active tab is in brackets.
 
 ## Isolation
 
@@ -32,7 +49,7 @@ real `~/.zap/`. For one-off CLI commands:
 
 ## Fixtures
 
-Environment `dev` defines `host` and `token`; press `e` to select it. Requests
+Environment `dev` defines `host` and `token`; press `Ctrl+E` to select it. Requests
 that use `{{host}}` fail until it is selected, which is also the error-state test.
 
 | Request | Shows |
@@ -44,14 +61,14 @@ that use `{{host}}` fail until it is selected, which is also the error-state tes
 | `error-500` | a 500 response |
 
 The list order may differ between launches. Read the screen to find the
-selected row (`>>`) before pressing Enter.
+selected row (`> name`) before pressing Enter.
 
 ## What to check
 
 1. The changed behaviour, on screen.
 2. The states it can meet: no response yet, loading, error, long content.
-3. A small terminal (60x15) if layout changed.
-4. Quit with `q`: the screen shows `zap exit: 0`. Another code or a panic message is a failure.
+3. 80x24, 120x34 and a small terminal (60x15) if layout changed.
+4. Quit with `Ctrl+C`: the screen shows `zap exit: 0`. Another code or a panic message is a failure.
 
 Report the screen text you saw for each check. If `tmux` cannot run in your
 sandbox, say the TUI was not verified and list the keys for the user to try.

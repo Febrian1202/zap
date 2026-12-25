@@ -6,15 +6,15 @@
 
 **Blocked by:** [03: Satu jalur dari request tersimpan ke pengiriman](03-satu-jalur-pengiriman.md), [04: Hasil request bisa dipercaya](04-hasil-request-dipercaya.md), [05: Terminal aman dan ringan](05-terminal-aman-dan-ringan.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Lima bagian tampil sesuai wireframe di 80x24 dan 120x34
-- [ ] `Tab` dan `Shift+Tab` memindahkan fokus; panel yang fokus dan tab yang aktif dapat dikenali tanpa warna
-- [ ] Enter di Collection membuka request itu ke URL bar dan panel Request, tanpa mengirimnya
-- [ ] `Ctrl+J` mengirim request yang sedang dibuka dari fokus mana pun, begitu juga Enter di URL bar
-- [ ] Status dan durasi tampil di judul panel Response, dan error tampil di isi panelnya
-- [ ] `Ctrl+E` membuka popup environment tepat di tengah layar, dan environment aktif tampil di status bar
-- [ ] Petunjuk tombol di status bar mengikuti fokus; kalau tidak muat, sebagian disembunyikan dan nama environment tetap terbaca
-- [ ] `Ctrl+C` keluar
-- [ ] Koleksi kosong menampilkan petunjuk, bukan panel kosong
-- [ ] Skill `zap-tui-check` disesuaikan dengan tombol baru (keluar, environment, kirim), dan langkah-langkahnya sudah dijalankan
+- [x] Lima bagian tampil sesuai wireframe di 80x24 dan 120x34
+- [x] `Tab` dan `Shift+Tab` memindahkan fokus; panel yang fokus dan tab yang aktif dapat dikenali tanpa warna
+- [x] Enter di Collection membuka request itu ke URL bar dan panel Request, tanpa mengirimnya
+- [x] `Ctrl+J` mengirim request yang sedang dibuka dari fokus mana pun, begitu juga Enter di URL bar
+- [x] Status dan durasi tampil di judul panel Response, dan error tampil di isi panelnya
+- [x] `Ctrl+E` membuka popup environment tepat di tengah layar, dan environment aktif tampil di status bar
+- [x] Petunjuk tombol di status bar mengikuti fokus; kalau tidak muat, sebagian disembunyikan dan nama environment tetap terbaca
+- [x] `Ctrl+C` keluar
+- [x] Koleksi kosong menampilkan petunjuk, bukan panel kosong
+- [x] Skill `zap-tui-check` disesuaikan dengan tombol baru (keluar, environment, kirim), dan langkah-langkahnya sudah dijalankan

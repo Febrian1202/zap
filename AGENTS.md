@@ -17,9 +17,9 @@ This file contains high-signal guidelines to help coding agents navigate the Zap
 - **Dev/Testing:** `tempfile`
 
 ## Directory Structure
-Roadmap phases 0-5 are implemented. Phases 6-7 replace the two-panel TUI with a Posting-style workspace. Remaining work is in `docs/tickets/`, and the target screens are in `docs/wireframes/`.
+Roadmap phases 0-6 are implemented. Phase 7 is building a Posting-style workspace step by step. Remaining work is in `docs/tickets/`, and the target screens are in `docs/wireframes/`.
 - `src/core/`: requests, responses, storage, environments, `ZapError`.
-- `src/ui/`: app state, event loop, and drawing.
+- `src/ui/`: app state (`app.rs`), worker threads and messages (`event.rs`), event loop and keys (`mod.rs`), and drawing (`view.rs`).
 - `src/cli.rs`, `src/main.rs`: command-line arguments and entry point.
 - **Strict Boundary:** `src/core/` MUST NOT import `ratatui` or `crossterm`. The UI layer may call the core layer, never the reverse.
 
