@@ -1,6 +1,7 @@
 pub mod app;
 mod event;
 mod view;
+mod wrap;
 
 use crate::core::request::ZapRequest;
 use crate::core::storage::{Environment, SavedRequest};
@@ -117,7 +118,6 @@ fn handle_popup_key(app: &mut App, key: KeyCode) {
 }
 
 fn send_opened(app: &mut App, tx: &Sender<Message>) {
-    app.reset_scroll();
     let Some(opened) = &app.opened else {
         app.status = AppStatus::Error {
             message: "Belum ada request yang dibuka. Pilih di Collection, lalu tekan Enter."

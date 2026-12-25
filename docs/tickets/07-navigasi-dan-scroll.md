@@ -6,12 +6,12 @@
 
 **Blocked by:** [06: Tata letak layar kerja](06-tata-letak-layar-kerja.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Request tampil berurutan menurut nama, sama di setiap kali buka, di TUI dan `zap list`
-- [ ] Panah atas/bawah dan `j`/`k` bekerja sama di Collection dan Response
-- [ ] Collection yang lebih panjang dari layar ikut bergeser sehingga item terpilih selalu terlihat
-- [ ] Nama yang terlalu panjang dipotong tanpa menutupi method
-- [ ] Baris response yang panjang dibungkus, tidak terpotong
-- [ ] Scroll response berhenti di akhir isi, dan kembali ke atas saat response baru datang
-- [ ] Scroll response 1 MB tetap terasa langsung, tanpa jeda yang bertambah di bagian bawah
+- [x] Request tampil berurutan menurut nama, sama di setiap kali buka, di TUI dan `zap list`
+- [x] Panah atas/bawah dan `j`/`k` bekerja sama di Collection dan Response
+- [x] Collection yang lebih panjang dari layar ikut bergeser sehingga item terpilih selalu terlihat
+- [x] Nama yang terlalu panjang dipotong tanpa menutupi method
+- [x] Baris response yang panjang dibungkus, tidak terpotong
+- [x] Scroll response berhenti di akhir isi, dan kembali ke atas saat response baru datang
+- [x] Scroll response 1 MB tetap terasa langsung, tanpa jeda yang bertambah di bagian bawah

@@ -90,6 +90,27 @@ fn list_without_collection_is_empty_not_an_error() {
 }
 
 #[test]
+fn list_is_sorted_by_name() {
+    let sandbox = Sandbox::new();
+    let names = ["h", "c", "a", "g", "e", "b", "f", "d"];
+    let entries = names.map(|name| format!(r#""{name}":{HISTORY}"#));
+    fs::write(
+        sandbox.data("request.json"),
+        format!("{{{}}}", entries.join(",")),
+    )
+    .unwrap();
+
+    let output = sandbox.zap(&["list"]);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let listed: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("- ")?.split(':').next())
+        .collect();
+    assert_eq!(listed, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+}
+
+#[test]
 fn save_leaves_corrupt_collection_untouched() {
     let sandbox = Sandbox::new();
     fs::write(sandbox.data("history.json"), HISTORY).unwrap();

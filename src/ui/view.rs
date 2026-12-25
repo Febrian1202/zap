@@ -1,7 +1,7 @@
 //! Semua gambar layar kerja. Satu fungsi kecil untuk tiap bagian.
 
 use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
-use crate::core::response::ZapResponse;
+use super::wrap::WrappedRows;
 use crate::core::storage::SavedRequest;
 use ratatui::{
     Frame,
@@ -197,7 +197,7 @@ fn draw_request(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-fn draw_response(f: &mut Frame, app: &App, area: Rect) {
+fn draw_response(f: &mut Frame, app: &mut App, area: Rect) {
     let mut title = vec![Span::raw("Response")];
     match &app.status {
         AppStatus::Loading { started } => {
@@ -234,22 +234,18 @@ fn draw_response(f: &mut Frame, app: &App, area: Rect) {
                 lines.push(Line::default());
                 lines.push(Line::raw(*hint).fg(DIM));
             }
-            let paragraph = Paragraph::new(lines)
-                .wrap(Wrap { trim: false })
-                .scroll((app.scroll_position, 0));
+            let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
             f.render_widget(paragraph, indented(inner));
         }
-        AppStatus::Idle => match &app.active_response {
-            Some(response) => draw_response_tabs(f, app, response, inner),
-            None => f.render_widget(
-                Line::raw("Response akan tampil di sini.").fg(DIM),
-                indented(inner),
-            ),
-        },
+        AppStatus::Idle if app.active_response.is_some() => draw_response_tabs(f, app, inner),
+        AppStatus::Idle => f.render_widget(
+            Line::raw("Response akan tampil di sini.").fg(DIM),
+            indented(inner),
+        ),
     }
 }
 
-fn draw_response_tabs(f: &mut Frame, app: &App, response: &ZapResponse, area: Rect) {
+fn draw_response_tabs(f: &mut Frame, app: &mut App, area: Rect) {
     let [tabs_area, content_area] =
         Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     let tabs = ResponseTab::ALL.map(|tab| (tab.label(), tab == app.response_tab));
@@ -257,14 +253,34 @@ fn draw_response_tabs(f: &mut Frame, app: &App, response: &ZapResponse, area: Re
 
     let content_area = indented(content_area);
     match app.response_tab {
-        ResponseTab::Body => {
-            let body = Paragraph::new(response.body.as_str()).scroll((app.scroll_position, 0));
-            f.render_widget(body, content_area);
-        }
+        ResponseTab::Body => draw_response_body(f, app, content_area),
         ResponseTab::Headers => {
             f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
         }
     }
+}
+
+fn draw_response_body(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(response) = &app.active_response else {
+        return;
+    };
+    let body = response.body.as_str();
+    let (width, height) = (usize::from(area.width), usize::from(area.height));
+
+    let rows = match app.response_rows.take() {
+        Some(rows) if rows.width() == width => rows,
+        _ => WrappedRows::new(body, width),
+    };
+    app.max_scroll = rows.max_scroll(height);
+    // Panel yang membesar bisa membuat posisi lama melewati akhir isi.
+    app.scroll_position = app.scroll_position.min(app.max_scroll);
+
+    let lines: Vec<Line> = rows
+        .visible(body, app.scroll_position, height)
+        .map(Line::raw)
+        .collect();
+    f.render_widget(Paragraph::new(lines), area);
+    app.response_rows = Some(rows);
 }
 
 fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {

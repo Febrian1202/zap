@@ -82,7 +82,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Load koleksi request dari storage
             let collection = storage.load_collection()?;
 
-            // Ubah HashMap menjadi Vec agar mudah diakses berdasarkan indeks
+            // Ubah menjadi Vec agar mudah diakses berdasarkan indeks
             let saved_requests: Vec<(String, SavedRequest)> = collection.into_iter().collect();
 
             // Load environment

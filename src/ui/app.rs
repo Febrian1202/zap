@@ -1,6 +1,7 @@
 use crate::core::error::ZapError;
 use crate::core::response::ZapResponse;
 use crate::core::storage::{Environment, SavedRequest};
+use crate::ui::wrap::WrappedRows;
 use ratatui::widgets::ListState;
 use std::time::Instant;
 
@@ -133,7 +134,11 @@ pub struct App {
     pub status: AppStatus,
     // Nomor pengiriman terakhir. Hasil dengan nomor lain sudah basi.
     request_id: u64,
-    pub scroll_position: u16,
+    // Hasil pembungkusan body, dihitung ulang saat response atau lebar panel berubah.
+    pub response_rows: Option<WrappedRows>,
+    pub scroll_position: usize,
+    // Batas gulir menurut gambar terakhir, karena tergantung ukuran panel.
+    pub max_scroll: usize,
 
     pub environments: Vec<Environment>,
     pub selected_env_index: Option<usize>,
@@ -158,7 +163,9 @@ impl App {
             active_response: None,
             status: AppStatus::Idle,
             request_id: 0,
+            response_rows: None,
             scroll_position: 0,
+            max_scroll: 0,
             environments,
             selected_env_index: None,
             popup_scroll_index: 0,
@@ -174,6 +181,8 @@ impl App {
     pub fn begin_request(&mut self) -> u64 {
         self.request_id += 1;
         self.active_response = None;
+        self.response_rows = None;
+        self.scroll_position = 0;
         self.status = AppStatus::Loading {
             started: Instant::now(),
         };
@@ -276,7 +285,7 @@ impl App {
                 }
             }
             Focus::Response if self.response_scrollable() => {
-                self.scroll_position = self.scroll_position.saturating_add(1);
+                self.scroll_position = (self.scroll_position + 1).min(self.max_scroll);
             }
             _ => {}
         }
@@ -284,10 +293,9 @@ impl App {
 
     /// Panel Response sedang menampilkan isi yang bisa digulir.
     pub fn response_scrollable(&self) -> bool {
-        match self.status {
-            AppStatus::Error { .. } => true,
-            _ => self.active_response.is_some() && self.response_tab == ResponseTab::Body,
-        }
+        matches!(self.status, AppStatus::Idle)
+            && self.active_response.is_some()
+            && self.response_tab == ResponseTab::Body
     }
 
     pub fn tab_left(&mut self) {
@@ -309,9 +317,5 @@ impl App {
             }
             _ => {}
         }
-    }
-
-    pub fn reset_scroll(&mut self) {
-        self.scroll_position = 0;
     }
 }

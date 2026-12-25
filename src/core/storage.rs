@@ -1,7 +1,7 @@
 use crate::core::error::ZapError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -59,13 +59,13 @@ impl Storage {
     /// Simpan seluruh koleksi request.
     pub fn save_collection(
         &self,
-        collection: &HashMap<String, SavedRequest>,
+        collection: &BTreeMap<String, SavedRequest>,
     ) -> Result<(), ZapError> {
         write_json(&self.dir.join(COLLECTION_FILE), collection)
     }
 
-    /// Koleksi request. File yang belum ada berarti koleksi kosong.
-    pub fn load_collection(&self) -> Result<HashMap<String, SavedRequest>, ZapError> {
+    /// Koleksi request, urut nama. File yang belum ada berarti koleksi kosong.
+    pub fn load_collection(&self) -> Result<BTreeMap<String, SavedRequest>, ZapError> {
         Ok(read_json(&self.dir.join(COLLECTION_FILE))?.unwrap_or_default())
     }
 
@@ -222,8 +222,8 @@ mod tests {
     fn collection_roundtrip_replaces_the_old_content() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::at(dir.path());
-        let old = HashMap::from([("lama".to_string(), sample_request())]);
-        let new = HashMap::from([("baru".to_string(), sample_request())]);
+        let old = BTreeMap::from([("lama".to_string(), sample_request())]);
+        let new = BTreeMap::from([("baru".to_string(), sample_request())]);
 
         storage.save_collection(&old).unwrap();
         storage.save_collection(&new).unwrap();
@@ -309,7 +309,7 @@ mod tests {
         symlink(&real, &link).unwrap();
         let storage = Storage::at(dir.path());
 
-        let collection = HashMap::from([("login".to_string(), sample_request())]);
+        let collection = BTreeMap::from([("login".to_string(), sample_request())]);
         storage.save_collection(&collection).unwrap();
 
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());

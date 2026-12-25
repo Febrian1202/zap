@@ -36,8 +36,8 @@ bash $T stop                # close everything and delete the temporary data
 | `Ctrl+C` | `C-c` | quit |
 
 Focus starts in the URL bar with no request open. To send `echo-get`: `keys C-e j Enter`
-selects `dev`, `keys Tab` moves to Collection, `keys j` until `> echo-get` is
-selected, then `keys Enter C-j`. The focused panel has `>` before its title, and
+selects `dev`, `keys Tab` moves to Collection, where `echo-get` is selected
+first, then `keys Enter C-j`. The focused panel has `>` before its title, and
 the active tab is in brackets.
 
 ## Isolation
@@ -60,8 +60,7 @@ that use `{{host}}` fail until it is selected, which is also the error-state tes
 | `long` | 200 numbered lines plus one very wide line, for scrolling and wrapping |
 | `error-500` | a 500 response |
 
-The list order may differ between launches. Read the screen to find the
-selected row (`> name`) before pressing Enter.
+The list is sorted by name: `echo-get`, `echo-post`, `error-500`, `long`, `slow`.
 
 ## What to check
 
