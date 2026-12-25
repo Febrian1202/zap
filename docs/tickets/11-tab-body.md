@@ -6,12 +6,12 @@
 
 **Blocked by:** [09: Simpan, request baru, dan editan yang aman](09-simpan-dan-request-baru.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Body bisa diketik, dihapus, dan dijelajahi dengan kursor di banyak baris, dan ikut bergeser kalau lebih panjang dari panel
-- [ ] Teks multi-baris yang ditempel masuk utuh, dan barisnya tidak dianggap sebagai tombol Enter atau kirim
-- [ ] `Ctrl+J`, `Ctrl+S`, `Ctrl+N`, `Ctrl+E`, dan `Ctrl+T` tetap berfungsi saat fokus di editor
-- [ ] Ada cara keluar dari editor dengan keyboard, dan tombolnya terlihat di status bar
-- [ ] Kalau Content-Type adalah JSON dan isinya tidak valid, muncul peringatan dengan nomor baris, tapi request tetap bisa dikirim. `{{variabel}}` tidak dianggap kesalahan
-- [ ] Body yang kosong dikirim sebagai tanpa body
-- [ ] Body tersimpan dan terbaca lagi persis sama, termasuk baris baru
+- [x] Body bisa diketik, dihapus, dan dijelajahi dengan kursor di banyak baris, dan ikut bergeser kalau lebih panjang dari panel
+- [x] Teks multi-baris yang ditempel masuk utuh, dan barisnya tidak dianggap sebagai tombol Enter atau kirim
+- [x] `Ctrl+J`, `Ctrl+S`, `Ctrl+N`, `Ctrl+E`, dan `Ctrl+T` tetap berfungsi saat fokus di editor
+- [x] Ada cara keluar dari editor dengan keyboard, dan tombolnya terlihat di status bar
+- [x] Kalau Content-Type adalah JSON dan isinya tidak valid, muncul peringatan dengan nomor baris, tapi request tetap bisa dikirim. `{{variabel}}` tidak dianggap kesalahan
+- [x] Body yang kosong dikirim sebagai tanpa body
+- [x] Body tersimpan dan terbaca lagi persis sama, termasuk baris baru

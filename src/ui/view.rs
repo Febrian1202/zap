@@ -1,6 +1,7 @@
 //! Semua gambar layar kerja. Satu fungsi kecil untuk tiap bagian.
 
 use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
+use super::body::BodyEditor;
 use super::input::TextInput;
 use super::pairs::{Column, PairEditor};
 use super::wrap::WrappedRows;
@@ -177,6 +178,7 @@ fn cut_to_width(text: &str, width: usize) -> String {
 }
 
 fn draw_request(f: &mut Frame, app: &mut App, area: Rect) {
+    let json_error = app.draft.json_error_line();
     let draft = &app.draft;
     let name = draft.name.as_deref().unwrap_or("tanpa nama");
     // Nama panjang dipotong di sini, supaya tanda `*` tidak ikut terpotong.
@@ -184,7 +186,12 @@ fn draw_request(f: &mut Frame, app: &mut App, area: Rect) {
     let mark = if draft.is_modified() { " *" } else { "" };
     let title = vec![Span::raw("Request · "), Span::raw(name), Span::raw(mark)];
     let focused = matches!(app.focus, Focus::Request | Focus::RequestContent);
-    let block = panel(title, focused).padding(Padding::horizontal(1));
+    let mut block = panel(title, focused).padding(Padding::horizontal(1));
+    if let Some(line) = json_error {
+        // Di garis bawah panel, supaya tidak mengambil ruang editor.
+        let warning = format!(" ! JSON tidak valid di baris {line} ");
+        block = block.title_bottom(Line::raw(warning).red().bold().right_aligned());
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -194,19 +201,29 @@ fn draw_request(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(tab_row(&tabs), tabs_area);
 
     let content_area = indented(content_area);
-    let in_table = app.focus == Focus::RequestContent;
-    let show_cursor = in_table && matches!(app.mode, AppMode::Normal);
+    let in_content = app.focus == Focus::RequestContent;
+    let show_cursor = in_content && matches!(app.mode, AppMode::Normal);
     if let Some(table) = app.draft.table_mut(app.request_tab) {
-        draw_pairs(f, table, content_area, in_table, show_cursor);
+        draw_pairs(f, table, content_area, in_content, show_cursor);
     } else if app.request_tab == RequestTab::Body {
-        match app.draft.body.as_deref() {
-            Some(body) if !body.is_empty() => {
-                f.render_widget(Paragraph::new(body), content_area);
-            }
-            _ => f.render_widget(Line::raw("Tidak ada body.").fg(DIM), content_area),
-        }
+        draw_body(f, &app.draft.body, content_area, in_content, show_cursor);
     } else {
         f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
+    }
+}
+
+fn draw_body(f: &mut Frame, body: &BodyEditor, area: Rect, focused: bool, show_cursor: bool) {
+    f.render_widget(body.widget(), area);
+    if body.is_empty() {
+        let hint = if focused {
+            "Ketik body"
+        } else {
+            "Tidak ada body."
+        };
+        f.render_widget(Line::raw(hint).fg(DIM), area);
+    }
+    if show_cursor && !area.is_empty() {
+        f.set_cursor_position(body.cursor_position(area));
     }
 }
 
@@ -424,9 +441,13 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         }
         Focus::Request => {
             hints.push(("h/l", "tab"));
-            if app.request_tab.has_table() {
+            if app.request_tab.is_editable() {
                 hints.push(("Enter", "isi"));
             }
+        }
+        // Di editor, Enter adalah isian. Jalan keluarnya harus terlihat di layar sempit juga.
+        Focus::RequestContent if app.request_tab == RequestTab::Body => {
+            hints.push(("Tab", "keluar editor"));
         }
         Focus::RequestContent => {
             hints.extend([("Enter", "lanjut"), ("^D", "hapus baris")]);
@@ -440,7 +461,7 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             }
         }
     }
-    hints.extend([
+    for (key, action) in [
         ("^J", "kirim"),
         ("^S", "simpan"),
         ("^N", "baru"),
@@ -448,7 +469,12 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         ("Tab", "pindah"),
         ("^C", "keluar"),
         ("^T", "method"),
-    ]);
+    ] {
+        // Yang sudah punya keterangan khusus di atas tidak diulang.
+        if hints.iter().all(|(shown, _)| *shown != key) {
+            hints.push((key, action));
+        }
+    }
     hints
 }
 

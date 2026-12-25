@@ -27,7 +27,7 @@ bash $T stop                # close everything and delete the temporary data
 
 | Key | tmux name | Action |
 |---|---|---|
-| `Tab` / `Shift+Tab` | `Tab` / `BTab` | move focus: URL bar, Collection, Request tabs, table (Headers and Query only), Response |
+| `Tab` / `Shift+Tab` | `Tab` / `BTab` | move focus: URL bar, Collection, Request tabs, tab content (not in Auth), Response |
 | `Enter` | `Enter` | in Collection: open the selected request, without sending it |
 | `Ctrl+J` | `C-j` | send the opened request, from any focus. `Enter` in the URL bar does the same |
 | `Ctrl+S` | `C-s` | save. An unnamed request asks for a name first |
@@ -35,7 +35,7 @@ bash $T stop                # close everything and delete the temporary data
 | `Ctrl+E` | `C-e` | choose the environment |
 | `Ctrl+T` | `C-t` | choose the method |
 | `h` / `l` | `h` / `l` | change tab in Request or Response |
-| `Enter` | `Enter` | on the Request tabs: enter the table. In the table: name, value, next row |
+| `Enter` | `Enter` | on the Request tabs: enter the table or the body editor. In the table: name, value, next row. In the editor: new line, so leave it with `Tab` or `Shift+Tab` |
 | `Ctrl+D` | `C-d` | in the table: delete the row |
 | `Esc` | `Escape` | close the popup, or stop waiting |
 | `Ctrl+C` | `C-c` | quit |

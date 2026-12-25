@@ -145,7 +145,8 @@ impl ZapRequest {
         let resolved_body = self
             .body
             .map(|b| substitute_variables(&b, active_env))
-            .transpose()?;
+            .transpose()?
+            .filter(|b| !b.is_empty());
 
         // Rakit request
         let mut req_builder = client
@@ -468,6 +469,31 @@ mod tests {
             .filter_map(|line| line.strip_prefix("x-tag: "))
             .collect();
         assert_eq!(tags, ["satu", "dua"]);
+    }
+
+    #[test]
+    fn empty_body_is_sent_as_no_body() {
+        let env = Environment {
+            name: "dev".to_string(),
+            vars: [("kosong".to_string(), String::new())].into(),
+        };
+        let send = |body: Option<&str>| {
+            let text = received(
+                |base| {
+                    let mut request = get(&base);
+                    request.body = body.map(str::to_string);
+                    request
+                },
+                Some(&env),
+            );
+            text.to_ascii_lowercase()
+        };
+
+        for body in [None, Some(""), Some("{{kosong}}")] {
+            let text = send(body);
+            assert!(!text.contains("content-length"), "{body:?}: {text}");
+        }
+        assert!(send(Some("\n")).contains("content-length: 1"));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 use crate::core::error::ZapError;
+use crate::core::json::is_json_type;
 use crate::core::request::{HttpMethod, split_header};
 use crate::core::response::ZapResponse;
 use crate::core::storage::{Environment, QueryParam, SavedRequest, Storage};
+use crate::ui::body::BodyEditor;
 use crate::ui::input::TextInput;
 use crate::ui::pairs::{PairEditor, is_blank};
 use crate::ui::wrap::WrappedRows;
@@ -97,9 +99,9 @@ impl RequestTab {
     /// Semua tab, sesuai urutan tampilnya.
     pub const ALL: [Self; 4] = [Self::Headers, Self::Body, Self::Query, Self::Auth];
 
-    /// Isinya tabel nama dan nilai.
-    pub fn has_table(self) -> bool {
-        matches!(self, Self::Headers | Self::Query)
+    /// Isinya bisa diedit, jadi fokus bisa masuk ke sana.
+    pub fn is_editable(self) -> bool {
+        self != Self::Auth
     }
 
     pub fn label(self) -> &'static str {
@@ -156,7 +158,7 @@ pub struct Draft {
     pub url: TextInput,
     pub headers: PairEditor,
     pub query: PairEditor,
-    pub body: Option<String>,
+    pub body: BodyEditor,
     // Isi saat dibuka atau terakhir disimpan, untuk mengenali editan.
     original: SavedRequest,
 }
@@ -187,7 +189,7 @@ impl Draft {
                     .iter()
                     .map(|param| (param.name.as_str(), param.value.as_str())),
             ),
-            body: saved.body.clone(),
+            body: BodyEditor::new(saved.body.as_deref().unwrap_or_default()),
             original: saved,
         }
     }
@@ -197,7 +199,9 @@ impl Draft {
     pub fn is_modified(&self) -> bool {
         self.method != self.original.method
             || self.url.text() != self.original.url
-            || self.body != self.original.body
+            || !self
+                .body
+                .is_same_as(self.original.body.as_deref().unwrap_or_default())
             || !same_items(
                 self.header_rows(),
                 self.original.headers.iter().filter(|header| {
@@ -214,6 +218,18 @@ impl Draft {
                     .filter(|param| !is_blank(&param.name, &param.value)),
                 |(name, value), param| name == param.name && value == param.value,
             )
+    }
+
+    /// Baris kesalahan JSON di body, kalau Content-Type-nya JSON.
+    pub fn json_error_line(&mut self) -> Option<usize> {
+        let is_json = self
+            .header_rows()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-type") && is_json_type(value));
+        if is_json {
+            self.body.json_error_line()
+        } else {
+            None
+        }
     }
 
     /// Tabel milik tab ini, kalau tab-nya berupa tabel.
@@ -242,7 +258,7 @@ impl Draft {
                 .header_rows()
                 .map(|(name, value)| format!("{name}: {value}"))
                 .collect(),
-            body: self.body.clone(),
+            body: (!self.body.is_empty()).then(|| self.body.text()),
         }
     }
 
@@ -439,20 +455,20 @@ impl App {
 
     pub fn focus_next(&mut self) {
         self.focus = self.focus.next();
-        if self.focus == Focus::RequestContent && !self.request_tab.has_table() {
+        if self.focus == Focus::RequestContent && !self.request_tab.is_editable() {
             self.focus = self.focus.next();
         }
     }
 
     pub fn focus_previous(&mut self) {
         self.focus = self.focus.previous();
-        if self.focus == Focus::RequestContent && !self.request_tab.has_table() {
+        if self.focus == Focus::RequestContent && !self.request_tab.is_editable() {
             self.focus = self.focus.previous();
         }
     }
 
-    pub fn enter_table(&mut self) {
-        if self.request_tab.has_table() {
+    pub fn enter_content(&mut self) {
+        if self.request_tab.is_editable() {
             self.focus = Focus::RequestContent;
         }
     }

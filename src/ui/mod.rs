@@ -1,4 +1,5 @@
 pub mod app;
+mod body;
 mod event;
 mod input;
 mod pairs;
@@ -7,7 +8,8 @@ mod wrap;
 
 use crate::core::request::ZapRequest;
 use crate::core::storage::{Environment, SavedRequest, Storage};
-use app::{App, AppMode, AppStatus, Focus, NextStep};
+use app::{App, AppMode, AppStatus, Focus, NextStep, RequestTab};
+use body::BodyEditor;
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyModifiers,
 };
@@ -15,6 +17,7 @@ use crossterm::execute;
 use event::Message;
 use input::TextInput;
 use ratatui::DefaultTerminal;
+use ratatui_textarea::CursorMove;
 use std::io;
 use std::panic;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -90,7 +93,9 @@ fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::
         Message::Input(Event::Paste(text)) => match &mut app.mode {
             AppMode::Normal if app.focus == Focus::UrlBar => app.draft.url.paste(&text),
             AppMode::Normal if app.focus == Focus::RequestContent => {
-                if let Some(table) = app.draft.table_mut(app.request_tab) {
+                if app.request_tab == RequestTab::Body {
+                    app.draft.body.paste(&text);
+                } else if let Some(table) = app.draft.table_mut(app.request_tab) {
                     table.edit(|cell| cell.paste(&text));
                 }
             }
@@ -159,9 +164,12 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
         KeyCode::Enter if app.focus == Focus::UrlBar => send_draft(app, tx),
         // Di URL bar semua huruf adalah isian, bukan tombol pintas.
         _ if app.focus == Focus::UrlBar => edit_text(&mut app.draft.url, key),
-        _ if app.focus == Focus::RequestContent => handle_table_key(app, key),
+        _ if app.focus == Focus::RequestContent => match app.request_tab {
+            RequestTab::Body => edit_body(&mut app.draft.body, key),
+            _ => handle_table_key(app, key),
+        },
         KeyCode::Enter | KeyCode::Down | KeyCode::Char('j') if app.focus == Focus::Request => {
-            app.enter_table();
+            app.enter_content();
         }
         KeyCode::Up | KeyCode::Char('k') => app.move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.move_down(),
@@ -188,6 +196,26 @@ fn handle_table_key(app: &mut App, key: KeyCode) {
         KeyCode::Left => table.left(),
         KeyCode::Right => table.right(),
         _ => table.edit(|cell| edit_text(cell, key)),
+    }
+}
+
+fn edit_body(body: &mut BodyEditor, key: KeyCode) {
+    match key {
+        KeyCode::Char(character) => body.edit(|area| area.insert_char(character)),
+        KeyCode::Enter => body.edit(|area| area.insert_newline()),
+        KeyCode::Backspace => body.edit(|area| {
+            area.delete_char();
+        }),
+        KeyCode::Delete => body.edit(|area| {
+            area.delete_next_char();
+        }),
+        KeyCode::Up => body.move_cursor(CursorMove::Up),
+        KeyCode::Down => body.move_cursor(CursorMove::Down),
+        KeyCode::Left => body.move_cursor(CursorMove::Back),
+        KeyCode::Right => body.move_cursor(CursorMove::Forward),
+        KeyCode::Home => body.move_cursor(CursorMove::Head),
+        KeyCode::End => body.move_cursor(CursorMove::End),
+        _ => {}
     }
 }
 

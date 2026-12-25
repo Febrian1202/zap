@@ -6,6 +6,15 @@ use crate::core::storage::Environment;
 /// Variabel yang tidak ada, atau dipakai tanpa environment, menghasilkan error
 /// yang menyebut namanya. Nilai hasil penggantian tidak diproses lagi.
 pub fn substitute_variables(input: &str, env: Option<&Environment>) -> Result<String, ZapError> {
+    replace_variables(input, |name, _| lookup(name, env))
+}
+
+/// Ganti setiap `{{nama}}` dengan hasil `value`, yang menerima nama itu dan posisi
+/// byte penggantinya di teks hasil.
+pub(super) fn replace_variables<'a>(
+    input: &str,
+    mut value: impl FnMut(&str, usize) -> Result<&'a str, ZapError>,
+) -> Result<String, ZapError> {
     let mut result = String::with_capacity(input.len());
     let mut rest = input;
 
@@ -14,7 +23,8 @@ pub fn substitute_variables(input: &str, env: Option<&Environment>) -> Result<St
         match before.rsplit_once("{{") {
             Some((text, name)) if !name.is_empty() => {
                 result.push_str(text);
-                result.push_str(lookup(name, env)?);
+                let value = value(name, result.len())?;
+                result.push_str(value);
                 rest = after;
             }
             _ => {

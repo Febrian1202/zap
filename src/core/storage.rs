@@ -404,6 +404,21 @@ mod tests {
     }
 
     #[test]
+    fn body_is_saved_exactly_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+
+        for body in ["{\n\t\"a\": \"é\"\n}\n\n", "satu\r\ndua\r\n", "\n", " "] {
+            let mut request = sample_request();
+            request.body = Some(body.to_string());
+            storage.update_request("a", &request).unwrap();
+
+            let loaded = storage.load_collection().unwrap();
+            assert_eq!(loaded["a"].body.as_deref(), Some(body));
+        }
+    }
+
+    #[test]
     fn missing_files_load_as_empty() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::at(dir.path());
