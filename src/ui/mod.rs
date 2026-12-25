@@ -109,6 +109,7 @@ fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::
         Message::Input(_) => {}
         Message::InputFailed(err) => return Err(err),
         Message::Response { id, result } => app.finish_request(id, result),
+        Message::Copied { tab, result } => app.finish_copy(tab, result),
         Message::WorkerPanicked => {
             return Err(io::Error::other("Zap berhenti karena kesalahan internal"));
         }
@@ -180,6 +181,11 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
         KeyCode::Left | KeyCode::Char('h') => app.tab_left(),
         KeyCode::Right | KeyCode::Char('l') => app.tab_right(),
         KeyCode::Enter if app.focus == Focus::Collection => app.open_selected(),
+        KeyCode::Char('y') => {
+            if let Some((tab, text)) = app.text_to_copy() {
+                event::spawn_copy(tx.clone(), tab, text);
+            }
+        }
         _ => {}
     }
 }

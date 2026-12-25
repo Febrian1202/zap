@@ -9,6 +9,7 @@ use crate::ui::input::TextInput;
 use crate::ui::pairs::{PairEditor, is_blank};
 use crate::ui::wrap::WrappedRows;
 use ratatui::widgets::ListState;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -140,6 +141,37 @@ impl ResponseTab {
         match self {
             Self::Body => "Body",
             Self::Headers => "Headers",
+        }
+    }
+
+    /// Isi lengkap tab ini sebagai teks biasa.
+    pub fn text(self, response: &ZapResponse) -> Cow<'_, str> {
+        match self {
+            Self::Body => Cow::Borrowed(&response.body),
+            Self::Headers => Cow::Owned(response.header_text()),
+        }
+    }
+}
+
+/// Pesan singkat di status bar.
+#[derive(Debug)]
+pub struct Notice {
+    pub text: String,
+    pub is_error: bool,
+}
+
+impl Notice {
+    fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: false,
+        }
+    }
+
+    fn error(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: true,
         }
     }
 }
@@ -308,8 +340,8 @@ fn same_items<A: Copy, B: Copy>(
 #[derive(Debug)]
 pub struct App {
     pub mode: AppMode,
-    // Pesan singkat di status bar, sampai tombol berikutnya ditekan.
-    pub notice: Option<String>,
+    // Tampil sampai tombol berikutnya ditekan.
+    pub notice: Option<Notice>,
     pub should_quit: bool,
     pub focus: Focus,
     pub selected_index: usize,
@@ -326,7 +358,7 @@ pub struct App {
     pub status: AppStatus,
     // Nomor pengiriman terakhir. Hasil dengan nomor lain sudah basi.
     request_id: u64,
-    // Hasil pembungkusan body, dihitung ulang saat response atau lebar panel berubah.
+    // Hasil pembungkusan isi tab response, dihitung ulang saat isi atau lebar panel berubah.
     pub response_rows: Option<WrappedRows>,
     pub scroll_position: usize,
     // Batas gulir menurut gambar terakhir, karena tergantung ukuran panel.
@@ -519,7 +551,7 @@ impl App {
             return;
         };
         if !self.draft.is_modified() {
-            self.notice = Some("Tidak ada perubahan".to_string());
+            self.notice = Some(Notice::info("Tidak ada perubahan"));
             return;
         }
 
@@ -556,7 +588,7 @@ impl App {
     ) {
         self.saved_requests = collection.into_iter().collect();
         self.selected_index = self.position_of(&name).unwrap_or(0);
-        self.notice = Some(format!("Tersimpan: {name}"));
+        self.notice = Some(Notice::info(format!("Tersimpan: {name}")));
         self.draft.name = Some(name);
         self.draft.original = saved;
         self.mode = AppMode::Normal;
@@ -602,9 +634,40 @@ impl App {
 
     /// Panel Response sedang menampilkan isi yang bisa digulir.
     pub fn response_scrollable(&self) -> bool {
-        matches!(self.status, AppStatus::Idle)
-            && self.active_response.is_some()
-            && self.response_tab == ResponseTab::Body
+        matches!(self.status, AppStatus::Idle) && self.active_response.is_some()
+    }
+
+    fn show_response_tab(&mut self, tab: ResponseTab) {
+        if self.response_tab != tab {
+            self.response_tab = tab;
+            self.response_rows = None;
+            self.scroll_position = 0;
+        }
+    }
+
+    /// Isi tab response yang aktif untuk disalin, atau pesan kalau tidak ada isinya.
+    pub fn text_to_copy(&mut self) -> Option<(ResponseTab, String)> {
+        let tab = self.response_tab;
+        let Some(response) = &self.active_response else {
+            self.notice = Some(Notice::info("Belum ada response untuk disalin"));
+            return None;
+        };
+        let text = tab.text(response);
+        if text.is_empty() {
+            let label = tab.label();
+            self.notice = Some(Notice::info(format!(
+                "{label} kosong, tidak ada yang disalin"
+            )));
+            return None;
+        }
+        Some((tab, text.into_owned()))
+    }
+
+    pub fn finish_copy(&mut self, tab: ResponseTab, result: Result<(), ZapError>) {
+        self.notice = Some(match result {
+            Ok(()) => Notice::info(format!("{} tersalin ke clipboard", tab.label())),
+            Err(e) => Notice::error(e.to_string()),
+        });
     }
 
     pub fn tab_left(&mut self) {
@@ -612,7 +675,7 @@ impl App {
             Focus::Request => self.request_tab = self.request_tab.left(),
             // Baris tab Response baru ada setelah ada response.
             Focus::Response if self.active_response.is_some() => {
-                self.response_tab = ResponseTab::Body;
+                self.show_response_tab(ResponseTab::Body);
             }
             _ => {}
         }
@@ -622,7 +685,7 @@ impl App {
         match self.focus {
             Focus::Request => self.request_tab = self.request_tab.right(),
             Focus::Response if self.active_response.is_some() => {
-                self.response_tab = ResponseTab::Headers;
+                self.show_response_tab(ResponseTab::Headers);
             }
             _ => {}
         }

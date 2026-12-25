@@ -58,4 +58,16 @@ pub enum ZapError {
 
     #[error("File {path} gagal ditulis: {source}")]
     WriteFile { path: PathBuf, source: io::Error },
+
+    #[error("Pasang {0} dulu untuk menyalin")]
+    ClipboardToolMissing(&'static str),
+
+    #[error("Gagal menyalin, sesi ini tidak punya Wayland atau X11")]
+    ClipboardUnavailable,
+
+    #[error("Gagal menyalin lewat {tool}: {source}")]
+    Clipboard {
+        tool: &'static str,
+        source: io::Error,
+    },
 }

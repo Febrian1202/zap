@@ -1,7 +1,9 @@
+use crate::core::clipboard;
 use crate::core::error::ZapError;
 use crate::core::request::ZapRequest;
 use crate::core::response::ZapResponse;
 use crate::core::storage::Environment;
+use crate::ui::app::ResponseTab;
 use crossterm::event::{self, Event};
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
@@ -16,6 +18,10 @@ pub enum Message {
     Response {
         id: u64,
         result: Result<ZapResponse, ZapError>,
+    },
+    Copied {
+        tab: ResponseTab,
+        result: Result<(), ZapError>,
     },
     WorkerPanicked,
 }
@@ -45,6 +51,14 @@ pub fn spawn_request(
     spawn_worker(tx, move |tx| {
         let result = request.send(environment.as_ref());
         let _ = tx.send(Message::Response { id, result });
+    });
+}
+
+/// Salin di thread lain, karena alat clipboard bisa lambat atau macet.
+pub fn spawn_copy(tx: Sender<Message>, tab: ResponseTab, text: String) {
+    spawn_worker(tx, move |tx| {
+        let result = clipboard::copy(&text);
+        let _ = tx.send(Message::Copied { tab, result });
     });
 }
 

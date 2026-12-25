@@ -425,36 +425,39 @@ fn draw_response_tabs(f: &mut Frame, app: &mut App, area: Rect) {
     let tabs = ResponseTab::ALL.map(|tab| (tab.label(), tab == app.response_tab));
     f.render_widget(tab_row(&tabs), tabs_area);
 
-    let content_area = indented(content_area);
-    match app.response_tab {
-        ResponseTab::Body => draw_response_body(f, app, content_area),
-        ResponseTab::Headers => {
-            f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
-        }
-    }
+    draw_response_content(f, app, indented(content_area));
 }
 
-fn draw_response_body(f: &mut Frame, app: &mut App, area: Rect) {
+fn draw_response_content(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(response) = &app.active_response else {
         return;
     };
-    let body = response.body.as_str();
+    let text = app.response_tab.text(response);
     let (width, height) = (usize::from(area.width), usize::from(area.height));
 
     let rows = match app.response_rows.take() {
         Some(rows) if rows.width() == width => rows,
-        _ => WrappedRows::new(body, width),
+        _ => WrappedRows::new(&text, width),
     };
     app.max_scroll = rows.max_scroll(height);
     // Panel yang membesar bisa membuat posisi lama melewati akhir isi.
     app.scroll_position = app.scroll_position.min(app.max_scroll);
 
     let lines: Vec<Line> = rows
-        .visible(body, app.scroll_position, height)
-        .map(Line::raw)
+        .visible(&text, app.scroll_position, height)
+        .map(|(starts_line, row)| match app.response_tab {
+            ResponseTab::Headers if starts_line => header_line(row),
+            _ => Line::raw(row),
+        })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
     app.response_rows = Some(rows);
+}
+
+// Nama header diberi warna. Di panel sempit, nama yang panjang bisa terpotong sebelum titik dua.
+fn header_line(row: &str) -> Line<'_> {
+    let (name, value) = row.split_at(row.find(':').unwrap_or(row.len()));
+    Line::from(vec![Span::raw(name).cyan(), Span::raw(value)])
 }
 
 fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
@@ -470,13 +473,18 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let available = usize::from(hints_area.width).saturating_sub(3);
 
     if let Some(notice) = &app.notice {
-        let notice = cut_to_width(notice, available);
+        let text = cut_to_width(&notice.text, available);
+        let color = if notice.is_error {
+            Color::LightRed
+        } else {
+            Color::Green
+        };
         f.buffer_mut()
             .set_style(area, Style::new().fg(BAR_FG).bg(BAR_BG));
         f.render_widget(env, env_area);
         f.render_widget(
-            Line::from(format!("{notice} "))
-                .green()
+            Line::from(format!("{text} "))
+                .fg(color)
                 .bold()
                 .right_aligned(),
             hints_area,
@@ -551,7 +559,7 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
                 hints.push(("j/k", "gulir"));
             }
             if app.active_response.is_some() {
-                hints.push(("h/l", "tab"));
+                hints.extend([("h/l", "tab"), ("y", "salin")]);
             }
         }
     }

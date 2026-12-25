@@ -38,7 +38,14 @@ start() {
     local bin="${CARGO_TARGET_DIR:-$root/target}/debug/zap"
 
     stop
-    mkdir -p "$home/.zap"
+    mkdir -p "$home/.zap" "$state/bin"
+
+    # Stand-ins for the clipboard tools, so `y` never touches the user's clipboard.
+    local tool
+    for tool in wl-copy xclip xsel pbcopy; do
+        printf '#!/bin/sh\nexec cat > "%s"\n' "$state/clipboard" > "$state/bin/$tool"
+        chmod +x "$state/bin/$tool"
+    done
 
     tm new-session -d -s zap -n stub -x "${COLS:-120}" -y "${ROWS:-35}" \
         python3 "$here/stub.py" "$state/port"
@@ -61,7 +68,9 @@ JSON
     # Keep a shell open after Zap exits, so its exit code and any panic stay visible.
     # shellcheck disable=SC2016
     tm new-window -t zap -n app -e "HOME=$home" -e "ZAP_HOME=$home/.zap" \
-        sh -c '"$1"; echo "zap exit: $?"; exec sh' sh "$bin"
+        -e "WAYLAND_DISPLAY=stub" \
+        sh -c 'PATH="$2" "$1"; echo "zap exit: $?"; exec sh' \
+        sh "$bin" "${CLIPBOARD_PATH:-$state/bin:$PATH}"
     wait_for "echo-get" || { screen; echo "Zap did not draw its request list" >&2; exit 1; }
     screen
 }
@@ -76,7 +85,8 @@ case "$cmd" in
         if wait_for "${1:?text to wait for}"; then screen
         else screen; echo "not found within 10 s: $1" >&2; exit 1; fi ;;
     screen) need_running; screen ;;
+    clipboard) if [ -f "$state/clipboard" ]; then cat "$state/clipboard"; else echo "(nothing copied)"; fi ;;
     colors) need_running; screen -e ;;
     stop) stop ;;
-    *) echo "usage: tui.sh start | keys KEY... | wait TEXT | screen | colors | stop" >&2; exit 2 ;;
+    *) echo "usage: tui.sh start | keys KEY... | wait TEXT | screen | colors | clipboard | stop" >&2; exit 2 ;;
 esac

@@ -18,6 +18,7 @@ bash $T keys Tab j Enter    # send keys (tmux names: Enter Tab BTab Escape Up Do
 bash $T wait "200 OK"       # poll up to 10 s for text; exits 1 if it never appears
 bash $T screen              # print the screen again
 bash $T colors              # same, with ANSI codes, for checking colours
+bash $T clipboard           # print what `y` copied
 bash $T stop                # close everything and delete the temporary data
 ```
 
@@ -36,6 +37,7 @@ bash $T stop                # close everything and delete the temporary data
 | `Ctrl+T` | `C-t` | choose the method |
 | `h` / `l` | `h` / `l` | change tab in Request or Response. On the first row of Auth: change the auth type |
 | `Enter` | `Enter` | on the Request tabs: enter the tab content. In Auth: next field. In the table: name, value, next row. In the editor: new line, so leave it with `Tab` or `Shift+Tab` |
+| `y` | `y` | outside text fields: copy the whole active Response tab |
 | `Ctrl+D` | `C-d` | in the table: delete the row |
 | `Esc` | `Escape` | close the popup, or stop waiting |
 | `Ctrl+C` | `C-c` | quit |
@@ -55,6 +57,11 @@ The script points both `HOME` and `ZAP_HOME` at `target/tui-check/home`. Launch
 Zap through it, because running the binary directly reads and writes the user's
 real `~/.zap/`. For one-off CLI commands:
 `HOME="$PWD/target/tui-check/home" ./target/debug/zap list` (after `start`).
+
+The script also puts stand-ins for `wl-copy`, `xclip`, `xsel` and `pbcopy` first in
+`PATH`. They write to a file that `clipboard` prints, so `y` never touches the user's
+clipboard. To see the missing-tool message, start with a `PATH` that has none of them:
+`CLIPBOARD_PATH=/nonexistent bash $T start`.
 
 ## Fixtures
 

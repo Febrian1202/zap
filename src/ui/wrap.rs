@@ -33,18 +33,20 @@ impl WrappedRows {
         self.rows.len().saturating_sub(height)
     }
 
-    /// Baris yang terlihat. `text` harus teks yang sama dengan saat dibungkus.
+    /// Baris yang terlihat, dan apakah baris itu awal dari sebuah baris teks.
+    /// `text` harus teks yang sama dengan saat dibungkus.
     pub fn visible<'a>(
         &'a self,
         text: &'a str,
         scroll: usize,
         height: usize,
-    ) -> impl Iterator<Item = &'a str> {
-        self.rows
-            .iter()
-            .skip(scroll)
-            .take(height)
-            .map(|row| text.get(row.clone()).unwrap_or_default())
+    ) -> impl Iterator<Item = (bool, &'a str)> {
+        self.rows.iter().skip(scroll).take(height).map(|row| {
+            let starts_line = text
+                .get(..row.start)
+                .is_some_and(|before| before.is_empty() || before.ends_with('\n'));
+            (starts_line, text.get(row.clone()).unwrap_or_default())
+        })
     }
 }
 

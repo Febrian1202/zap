@@ -35,6 +35,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Set-Cookie", "session=a81f; HttpOnly")
+        self.send_header("Set-Cookie", "theme=dark; Path=/")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
