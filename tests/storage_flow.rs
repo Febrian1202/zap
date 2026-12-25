@@ -1,6 +1,9 @@
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::thread;
 use tempfile::TempDir;
 
 const CORRUPT: &str = r#"{"login": {"method": "GET", "url": "#;
@@ -198,4 +201,49 @@ fn write_that_fails_halfway_keeps_the_old_collection() {
         .collect();
     files.sort();
     assert_eq!(files, ["history.json", "request.json"]);
+}
+
+#[test]
+fn run_sends_saved_auth_and_reports_the_ignored_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        [(); 2].map(|()| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0; 4096];
+            let size = stream.read(&mut buffer).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&buffer[..size]).into_owned()
+        })
+    });
+    let sandbox = Sandbox::new();
+    let auth = r#""auth":{"type":"bearer","token":"{{token}}"}"#;
+    let collection = format!(
+        r#"{{"polos":{{"method":"GET","url":"{url}","headers":[],"body":null,{auth}}},
+            "ganda":{{"method":"GET","url":"{url}","headers":["authorization: manual"],"body":null,{auth}}}}}"#
+    );
+    fs::write(sandbox.data("request.json"), collection).unwrap();
+    let environment = r#"[{"name":"dev","vars":{"token":"abc"}}]"#;
+    fs::write(sandbox.data("environment.json"), environment).unwrap();
+
+    let plain = sandbox.zap(&["run", "polos", "-e", "dev"]);
+    let double = sandbox.zap(&["run", "ganda", "-e", "dev"]);
+
+    assert!(plain.status.success(), "{plain:?}");
+    assert!(plain.stderr.is_empty(), "{plain:?}");
+    assert!(double.status.success(), "{double:?}");
+    let stderr = String::from_utf8_lossy(&double.stderr);
+    assert!(
+        stderr.contains("Header Authorization diabaikan"),
+        "{stderr}"
+    );
+    for request in server.join().unwrap() {
+        assert_eq!(request.matches("authorization: ").count(), 1, "{request}");
+        assert!(
+            request.contains("authorization: Bearer abc\r\n"),
+            "{request}"
+        );
+    }
 }

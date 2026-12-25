@@ -23,6 +23,8 @@ pub struct SavedRequest {
     pub query: Vec<QueryParam>,
     pub headers: Vec<String>,
     pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<Auth>,
 }
 
 /// Satu parameter query. Nilainya disimpan sebelum di-encode.
@@ -30,6 +32,14 @@ pub struct SavedRequest {
 pub struct QueryParam {
     pub name: String,
     pub value: String,
+}
+
+/// Isian auth. Semuanya boleh berisi `{{variabel}}`.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Auth {
+    Basic { user: String, password: String },
+    Bearer { token: String },
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -206,6 +216,7 @@ mod tests {
             query: vec![],
             headers: vec!["Content-Type: application/json".to_string()],
             body: Some("{\"hello\":\"world\"}".to_string()),
+            auth: None,
         };
 
         // Tes apakah struct ini bisa sukses diubah jadi format JSON
@@ -247,6 +258,7 @@ mod tests {
             query: vec![],
             headers: vec!["Accept: */*".to_string()],
             body: None,
+            auth: None,
         }
     }
 
@@ -372,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn collection_without_query_still_loads_and_is_written_back_the_same() {
+    fn old_collection_still_loads_and_is_written_back_the_same() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::at(dir.path());
         let old = r#"{"a":{"method":"GET","url":"http://x/","headers":["A: 1"],"body":null}}"#;
@@ -380,10 +392,12 @@ mod tests {
 
         let collection = storage.load_collection().unwrap();
         assert!(collection["a"].query.is_empty());
+        assert_eq!(collection["a"].auth, None);
 
         storage.save_collection(&collection).unwrap();
         let written = fs::read_to_string(dir.path().join(COLLECTION_FILE)).unwrap();
         assert!(!written.contains("query"), "{written}");
+        assert!(!written.contains("auth"), "{written}");
     }
 
     #[test]
@@ -401,6 +415,28 @@ mod tests {
         storage.add_request("cari", &request).unwrap();
 
         assert_eq!(storage.load_collection().unwrap()["cari"], request);
+    }
+
+    #[test]
+    fn auth_is_saved_and_loaded_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::at(dir.path());
+
+        for auth in [
+            Auth::Basic {
+                user: "budi".to_string(),
+                password: " {{sandi}} ".to_string(),
+            },
+            Auth::Bearer {
+                token: "{{token}}".to_string(),
+            },
+        ] {
+            let mut request = sample_request();
+            request.auth = Some(auth);
+            storage.update_request("a", &request).unwrap();
+
+            assert_eq!(storage.load_collection().unwrap()["a"], request);
+        }
     }
 
     #[test]

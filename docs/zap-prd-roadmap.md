@@ -118,7 +118,7 @@ Wireframe semua layar: [`docs/wireframes/zap-layar-kerja.png`](wireframes/zap-la
 | `Ctrl+T` | Pilih method |
 | `Ctrl+E` | Pilih environment |
 | `Tab` / `Shift+Tab` | Pindah fokus antar bagian |
-| `h` / `l` atau kiri / kanan | Ganti tab, saat fokus di baris tab |
+| `h` / `l` atau kiri / kanan | Ganti tab, saat fokus di baris tab. Ganti jenis auth, saat fokus di baris jenis |
 | `j` / `k` atau panah | Bergerak di list dan response |
 | `Enter` | Buka request, saat fokus di Collection |
 | `d` | Hapus request, saat fokus di Collection, dengan konfirmasi |
@@ -146,7 +146,7 @@ Harus nyaman di 80x24. Di bawah itu Collection disembunyikan, dan hanya panel ya
 - Method: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS. Method yang tidak dikenal adalah error.
 - Header dan query berupa daftar nama dan nilai, bisa ditambah, diedit, dan dihapus. Nama yang sama boleh muncul lebih dari sekali.
 - Body teks multi-baris. JSON yang tidak valid diberi peringatan, tapi tetap bisa dikirim.
-- Auth: tanpa auth, Basic, atau Bearer.
+- Auth: tanpa auth, Basic, atau Bearer. Kalau diisi, auth menggantikan header Authorization yang ditulis manual, dan pengguna diberi tahu.
 - Redirect diikuti, dan batas waktunya 30 detik.
 
 ### Environment

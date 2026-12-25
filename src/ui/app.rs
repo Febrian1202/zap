@@ -1,8 +1,9 @@
 use crate::core::error::ZapError;
 use crate::core::json::is_json_type;
-use crate::core::request::{HttpMethod, split_header};
+use crate::core::request::{HttpMethod, is_authorization, split_header};
 use crate::core::response::ZapResponse;
 use crate::core::storage::{Environment, QueryParam, SavedRequest, Storage};
+use crate::ui::auth::{AuthEditor, AuthKind};
 use crate::ui::body::BodyEditor;
 use crate::ui::input::TextInput;
 use crate::ui::pairs::{PairEditor, is_blank};
@@ -60,7 +61,7 @@ pub enum Focus {
     Collection,
     /// Baris tab di panel Request.
     Request,
-    /// Isi tab di panel Request, kalau bisa diedit.
+    /// Isi tab di panel Request.
     RequestContent,
     Response,
 }
@@ -98,11 +99,6 @@ pub enum RequestTab {
 impl RequestTab {
     /// Semua tab, sesuai urutan tampilnya.
     pub const ALL: [Self; 4] = [Self::Headers, Self::Body, Self::Query, Self::Auth];
-
-    /// Isinya bisa diedit, jadi fokus bisa masuk ke sana.
-    pub fn is_editable(self) -> bool {
-        self != Self::Auth
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -159,6 +155,7 @@ pub struct Draft {
     pub headers: PairEditor,
     pub query: PairEditor,
     pub body: BodyEditor,
+    pub auth: AuthEditor,
     // Isi saat dibuka atau terakhir disimpan, untuk mengenali editan.
     original: SavedRequest,
 }
@@ -173,6 +170,7 @@ impl Draft {
                 query: Vec::new(),
                 headers: Vec::new(),
                 body: None,
+                auth: None,
             },
         )
     }
@@ -190,6 +188,7 @@ impl Draft {
                     .map(|param| (param.name.as_str(), param.value.as_str())),
             ),
             body: BodyEditor::new(saved.body.as_deref().unwrap_or_default()),
+            auth: AuthEditor::new(saved.auth.as_ref()),
             original: saved,
         }
     }
@@ -199,6 +198,7 @@ impl Draft {
     pub fn is_modified(&self) -> bool {
         self.method != self.original.method
             || self.url.text() != self.original.url
+            || self.auth.to_auth() != self.original.auth
             || !self
                 .body
                 .is_same_as(self.original.body.as_deref().unwrap_or_default())
@@ -232,6 +232,12 @@ impl Draft {
         }
     }
 
+    /// Ada header Authorization yang tidak akan dikirim, karena diganti oleh auth.
+    pub fn ignores_header(&self) -> bool {
+        self.auth.kind() != AuthKind::None
+            && self.header_rows().any(|(name, _)| is_authorization(name))
+    }
+
     /// Tabel milik tab ini, kalau tab-nya berupa tabel.
     pub fn table_mut(&mut self, tab: RequestTab) -> Option<&mut PairEditor> {
         match tab {
@@ -259,6 +265,7 @@ impl Draft {
                 .map(|(name, value)| format!("{name}: {value}"))
                 .collect(),
             body: (!self.body.is_empty()).then(|| self.body.text()),
+            auth: self.auth.to_auth(),
         }
     }
 
@@ -455,22 +462,14 @@ impl App {
 
     pub fn focus_next(&mut self) {
         self.focus = self.focus.next();
-        if self.focus == Focus::RequestContent && !self.request_tab.is_editable() {
-            self.focus = self.focus.next();
-        }
     }
 
     pub fn focus_previous(&mut self) {
         self.focus = self.focus.previous();
-        if self.focus == Focus::RequestContent && !self.request_tab.is_editable() {
-            self.focus = self.focus.previous();
-        }
     }
 
     pub fn enter_content(&mut self) {
-        if self.request_tab.is_editable() {
-            self.focus = Focus::RequestContent;
-        }
+        self.focus = Focus::RequestContent;
     }
 
     pub fn open_selected(&mut self) {

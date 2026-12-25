@@ -1,4 +1,5 @@
 pub mod app;
+mod auth;
 mod body;
 mod event;
 mod input;
@@ -97,6 +98,8 @@ fn handle_message(app: &mut App, message: Message, tx: &Sender<Message>) -> io::
                     app.draft.body.paste(&text);
                 } else if let Some(table) = app.draft.table_mut(app.request_tab) {
                     table.edit(|cell| cell.paste(&text));
+                } else if let Some(input) = app.draft.auth.active_field() {
+                    input.paste(&text);
                 }
             }
             AppMode::NamePopUp { input, .. } => input.paste(&text),
@@ -166,7 +169,8 @@ fn handle_normal_key(app: &mut App, key: KeyCode, tx: &Sender<Message>) {
         _ if app.focus == Focus::UrlBar => edit_text(&mut app.draft.url, key),
         _ if app.focus == Focus::RequestContent => match app.request_tab {
             RequestTab::Body => edit_body(&mut app.draft.body, key),
-            _ => handle_table_key(app, key),
+            RequestTab::Headers | RequestTab::Query => handle_table_key(app, key),
+            RequestTab::Auth => handle_auth_key(app, key),
         },
         KeyCode::Enter | KeyCode::Down | KeyCode::Char('j') if app.focus == Focus::Request => {
             app.enter_content();
@@ -196,6 +200,31 @@ fn handle_table_key(app: &mut App, key: KeyCode) {
         KeyCode::Left => table.left(),
         KeyCode::Right => table.right(),
         _ => table.edit(|cell| edit_text(cell, key)),
+    }
+}
+
+fn handle_auth_key(app: &mut App, key: KeyCode) {
+    let auth = &mut app.draft.auth;
+    match key {
+        KeyCode::Enter | KeyCode::Down => auth.down(),
+        KeyCode::Up => {
+            if !auth.up() {
+                app.focus = Focus::Request;
+            }
+        }
+        _ => {
+            if let Some(input) = auth.active_field() {
+                edit_text(input, key);
+                return;
+            }
+            match key {
+                KeyCode::Left | KeyCode::Char('h') => auth.previous_kind(),
+                KeyCode::Right | KeyCode::Char('l') => auth.next_kind(),
+                KeyCode::Char('j') => auth.down(),
+                KeyCode::Char('k') => app.focus = Focus::Request,
+                _ => {}
+            }
+        }
     }
 }
 

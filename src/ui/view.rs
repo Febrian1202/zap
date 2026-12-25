@@ -1,6 +1,7 @@
 //! Semua gambar layar kerja. Satu fungsi kecil untuk tiap bagian.
 
 use super::app::{App, AppMode, AppStatus, Focus, RequestTab, ResponseTab};
+use super::auth::{AuthEditor, AuthKind};
 use super::body::BodyEditor;
 use super::input::TextInput;
 use super::pairs::{Column, PairEditor};
@@ -187,9 +188,16 @@ fn draw_request(f: &mut Frame, app: &mut App, area: Rect) {
     let title = vec![Span::raw("Request · "), Span::raw(name), Span::raw(mark)];
     let focused = matches!(app.focus, Focus::Request | Focus::RequestContent);
     let mut block = panel(title, focused).padding(Padding::horizontal(1));
-    if let Some(line) = json_error {
-        // Di garis bawah panel, supaya tidak mengambil ruang editor.
-        let warning = format!(" ! JSON tidak valid di baris {line} ");
+    if let Some(warning) = request_warning(app.request_tab, json_error, draft.ignores_header()) {
+        // Di garis bawah panel, supaya tidak mengambil ruang isian.
+        let mut warning = format!(" ! {warning} ");
+        if Span::raw(warning.as_str()).width() + 2 > usize::from(area.width) {
+            // Bagian setelah koma hanya penjelasan.
+            warning = warning
+                .split(',')
+                .next()
+                .map_or_else(String::new, |short| format!("{short} "));
+        }
         block = block.title_bottom(Line::raw(warning).red().bold().right_aligned());
     }
     let inner = block.inner(area);
@@ -208,7 +216,90 @@ fn draw_request(f: &mut Frame, app: &mut App, area: Rect) {
     } else if app.request_tab == RequestTab::Body {
         draw_body(f, &app.draft.body, content_area, in_content, show_cursor);
     } else {
-        f.render_widget(Line::raw("Belum tersedia.").fg(DIM), content_area);
+        draw_auth(
+            f,
+            &mut app.draft.auth,
+            content_area,
+            in_content,
+            show_cursor,
+        );
+    }
+}
+
+/// Garis bawah panel hanya muat satu peringatan. Yang menyangkut tab ini didahulukan.
+fn request_warning(
+    tab: RequestTab,
+    json_error: Option<usize>,
+    ignores_header: bool,
+) -> Option<String> {
+    let json = json_error.map(|line| format!("JSON tidak valid di baris {line}"));
+    let header =
+        ignores_header.then(|| "Header Authorization diabaikan, Auth yang dipakai".to_string());
+    match tab {
+        RequestTab::Headers | RequestTab::Auth => header.or(json),
+        RequestTab::Body | RequestTab::Query => json.or(header),
+    }
+}
+
+fn draw_auth(f: &mut Frame, auth: &mut AuthEditor, area: Rect, focused: bool, show_cursor: bool) {
+    let kind = auth.kind();
+    let active_row = auth.row();
+    let fields = auth.fields_mut();
+
+    // Jarak dan saran hanya dipakai kalau semua isian tetap muat.
+    let spacing = u16::from(usize::from(area.height) >= fields.len() + 4);
+    let [kind_area, _, fields_area] = Layout::vertical([
+        // Panel yang terlalu pendek mengikuti baris aktif.
+        Constraint::Length(u16::from(area.height > 1 || active_row == 0)),
+        Constraint::Length(spacing),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+
+    let [label_area, value_area] = auth_columns(kind_area);
+    let active = focused && active_row == 0;
+    f.render_widget(auth_label("Jenis", active), label_area);
+    let value = Line::from(vec![
+        Span::raw("‹ ").fg(DIM),
+        Span::raw(kind.label()).bold(),
+        Span::raw(" ›").fg(DIM),
+    ]);
+    f.render_widget(value, value_area);
+
+    let field_count = fields.len();
+    let first = active_row.saturating_sub(usize::from(fields_area.height).max(1));
+    for ((index, (label, input)), row_area) in fields
+        .into_iter()
+        .enumerate()
+        .skip(first)
+        .zip(fields_area.rows())
+    {
+        let [label_area, value_area] = auth_columns(row_area);
+        let active = focused && index + 1 == active_row;
+        f.render_widget(auth_label(label, active), label_area);
+        draw_cell(f, input, value_area, active, show_cursor);
+    }
+
+    if spacing > 0 && kind != AuthKind::None {
+        // Dua spasi, sejajar dengan label.
+        let hint = "  Simpan rahasia di environment, bukan di sini.";
+        let row = fields_area.rows().nth(field_count + 1);
+        f.render_widget(Line::raw(hint).fg(DIM), row.unwrap_or_default());
+    }
+}
+
+fn auth_columns(area: Rect) -> [Rect; 2] {
+    Layout::horizontal([Constraint::Length(9), Constraint::Fill(1)]).areas(area)
+}
+
+/// Label isian. Yang aktif ditandai `>`, jadi tidak bergantung pada warna.
+fn auth_label(label: &str, active: bool) -> Line<'_> {
+    if active {
+        Line::from(vec![Span::raw("> "), Span::raw(label)])
+            .yellow()
+            .bold()
+    } else {
+        Line::from(vec![Span::raw("  "), Span::raw(label)]).fg(DIM)
     }
 }
 
@@ -440,14 +531,17 @@ fn status_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             }
         }
         Focus::Request => {
-            hints.push(("h/l", "tab"));
-            if app.request_tab.is_editable() {
-                hints.push(("Enter", "isi"));
-            }
+            hints.extend([("h/l", "tab"), ("Enter", "isi")]);
         }
         // Di editor, Enter adalah isian. Jalan keluarnya harus terlihat di layar sempit juga.
         Focus::RequestContent if app.request_tab == RequestTab::Body => {
             hints.push(("Tab", "keluar editor"));
+        }
+        Focus::RequestContent if app.request_tab == RequestTab::Auth => {
+            if app.draft.auth.row() == 0 {
+                hints.push(("h/l", "jenis"));
+            }
+            hints.push(("Enter", "lanjut"));
         }
         Focus::RequestContent => {
             hints.extend([("Enter", "lanjut"), ("^D", "hapus baris")]);

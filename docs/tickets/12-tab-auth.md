@@ -6,11 +6,11 @@
 
 **Blocked by:** [09: Simpan, request baru, dan editan yang aman](09-simpan-dan-request-baru.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Jenis auth bisa dipilih: tanpa auth, Basic (user dan sandi), atau Bearer (token)
-- [ ] Header Authorization yang terkirim benar untuk Basic dan Bearer
-- [ ] `{{variabel}}` berlaku di semua isian auth
-- [ ] Kalau header Authorization juga ditulis manual di tab Headers, hanya satu yang terkirim, dan pengguna diberi tahu yang mana
-- [ ] Auth ikut tersimpan, dipakai juga oleh `zap run`, dan file koleksi lama tanpa auth tetap terbaca
-- [ ] Layar menyarankan menyimpan rahasia di environment
+- [x] Jenis auth bisa dipilih: tanpa auth, Basic (user dan sandi), atau Bearer (token)
+- [x] Header Authorization yang terkirim benar untuk Basic dan Bearer
+- [x] `{{variabel}}` berlaku di semua isian auth
+- [x] Kalau header Authorization juga ditulis manual di tab Headers, hanya satu yang terkirim, dan pengguna diberi tahu yang mana
+- [x] Auth ikut tersimpan, dipakai juga oleh `zap run`, dan file koleksi lama tanpa auth tetap terbaca
+- [x] Layar menyarankan menyimpan rahasia di environment

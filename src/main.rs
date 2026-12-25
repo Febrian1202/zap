@@ -5,7 +5,7 @@ pub mod ui;
 use clap::Parser;
 use cli::{Cli, Commands};
 use core::error::ZapError;
-use core::request::ZapRequest;
+use core::request::{ZapRequest, is_authorization, split_header};
 use core::response;
 use core::storage::{SavedRequest, Storage};
 use std::process::{self, ExitCode};
@@ -40,6 +40,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 query: Vec::new(),
                 headers,
                 body,
+                auth: None,
             };
             storage.save_last_request(&saved)?;
 
@@ -114,6 +115,16 @@ fn send_and_print(
         }
         None => None,
     };
+
+    let has_manual_header = saved
+        .headers
+        .iter()
+        .filter_map(|header| split_header(header))
+        .any(|(name, _)| is_authorization(name));
+    if saved.auth.is_some() && has_manual_header {
+        // Ke stderr, supaya tidak tercampur dengan response.
+        eprintln!("Header Authorization diabaikan, Auth yang dipakai.");
+    }
 
     response::print_response(request.send(active_env)?);
     Ok(())

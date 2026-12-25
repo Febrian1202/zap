@@ -1,9 +1,9 @@
 use crate::core::env::substitute_variables;
 use crate::core::error::ZapError;
 use crate::core::response::ZapResponse;
-use crate::core::storage::{Environment, QueryParam, SavedRequest};
-use reqwest::blocking::Client;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use crate::core::storage::{Auth, Environment, QueryParam, SavedRequest};
+use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use std::str::FromStr;
 use std::time::Instant;
 
@@ -78,6 +78,8 @@ pub struct ZapRequest {
     pub query: Vec<QueryParam>,
     pub headers: Vec<String>,
     pub body: Option<String>,
+    /// Menggantikan header Authorization di `headers`.
+    pub auth: Option<Auth>,
 }
 
 impl TryFrom<&SavedRequest> for ZapRequest {
@@ -91,6 +93,7 @@ impl TryFrom<&SavedRequest> for ZapRequest {
             query: saved.query.clone(),
             headers: saved.headers.clone(),
             body: saved.body.clone(),
+            auth: saved.auth.clone(),
         })
     }
 }
@@ -141,6 +144,18 @@ impl ZapRequest {
             header_map.append(key, val);
         }
 
+        let auth = self
+            .auth
+            .map(|auth| resolve_auth(auth, active_env))
+            .transpose()?;
+        if auth.is_some() {
+            // `reqwest` menambahkan auth di samping yang sudah ada, bukan menggantinya.
+            // User di URL juga menjadi header Authorization.
+            header_map.remove(AUTHORIZATION);
+            let _ = resolved_url.set_username("");
+            let _ = resolved_url.set_password(None);
+        }
+
         // Subtitusi Body (kalau ada)
         let resolved_body = self
             .body
@@ -152,6 +167,10 @@ impl ZapRequest {
         let mut req_builder = client
             .request(self.method.into(), resolved_url)
             .headers(header_map);
+
+        if let Some(auth) = auth {
+            req_builder = add_auth(req_builder, auth);
+        }
 
         // Tambahkan body kalau user masukom flag -d
         if let Some(body_content) = resolved_body {
@@ -168,6 +187,40 @@ impl ZapRequest {
 pub fn split_header(header: &str) -> Option<(&str, &str)> {
     let (name, value) = header.split_once(':')?;
     Some((name.trim(), value.trim()))
+}
+
+/// Nama header yang digantikan oleh auth.
+pub fn is_authorization(header_name: &str) -> bool {
+    header_name.trim().eq_ignore_ascii_case("authorization")
+}
+
+/// Ganti variabel di auth, dan tolak isian yang tidak mungkin berhasil.
+fn resolve_auth(auth: Auth, env: Option<&Environment>) -> Result<Auth, ZapError> {
+    match auth {
+        Auth::Basic { user, password } => {
+            let user = substitute_variables(&user, env)?;
+            let password = substitute_variables(&password, env)?;
+            if user.is_empty() && password.is_empty() {
+                return Err(ZapError::EmptyAuth("User dan sandi"));
+            }
+            Ok(Auth::Basic { user, password })
+        }
+        Auth::Bearer { token } => {
+            let token = substitute_variables(&token, env)?.trim().to_string();
+            if token.is_empty() {
+                return Err(ZapError::EmptyAuth("Token"));
+            }
+            HeaderValue::from_str(&token).map_err(|_| ZapError::InvalidToken)?;
+            Ok(Auth::Bearer { token })
+        }
+    }
+}
+
+fn add_auth(builder: RequestBuilder, auth: Auth) -> RequestBuilder {
+    match auth {
+        Auth::Basic { user, password } => builder.basic_auth(user, Some(password)),
+        Auth::Bearer { token } => builder.bearer_auth(token),
+    }
 }
 
 fn parse_url(url: &str) -> Result<reqwest::Url, ZapError> {
@@ -213,6 +266,7 @@ mod tests {
             query: vec![],
             headers: vec!["Accept: application/json".to_string()],
             body: None,
+            auth: None,
         };
 
         // Pastikan tidak ada environment (None)
@@ -236,6 +290,7 @@ mod tests {
             // Format header salah, tidak ada titik dua (:)
             headers: vec!["Accept application/json".to_string()],
             body: None,
+            auth: None,
         };
 
         // Karena header salah, fungsi send seharusnya return Err() SEBELUM ngirim request
@@ -252,6 +307,7 @@ mod tests {
             query: vec![],
             headers: vec!["Accept: */*".to_string()],
             body: Some("isi".to_string()),
+            auth: None,
         }
     }
 
@@ -313,6 +369,7 @@ mod tests {
             query: vec![],
             headers: vec![],
             body: None,
+            auth: None,
         }
     }
 
@@ -469,6 +526,129 @@ mod tests {
             .filter_map(|line| line.strip_prefix("x-tag: "))
             .collect();
         assert_eq!(tags, ["satu", "dua"]);
+    }
+
+    fn basic(user: &str, password: &str) -> Auth {
+        Auth::Basic {
+            user: user.to_string(),
+            password: password.to_string(),
+        }
+    }
+
+    fn bearer(token: &str) -> Auth {
+        Auth::Bearer {
+            token: token.to_string(),
+        }
+    }
+
+    fn auth_env() -> Environment {
+        Environment {
+            name: "dev".to_string(),
+            vars: [
+                ("user", "Aladdin"),
+                ("sandi", "open sesame"),
+                ("token", "abc.def"),
+                ("kosong", ""),
+                ("dua_baris", "abc\r\nX-Lain: 1"),
+            ]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into(),
+        }
+    }
+
+    /// Semua nilai header Authorization yang diterima server.
+    fn sent_authorization(build: impl FnOnce(String) -> ZapRequest) -> Vec<String> {
+        received(build, Some(&auth_env()))
+            .lines()
+            .filter_map(|line| line.strip_prefix("authorization: "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn auth_is_sent_as_the_authorization_header() {
+        // Contoh pertama dari RFC 7617.
+        for (auth, expected) in [
+            (
+                basic("Aladdin", "open sesame"),
+                "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+            ),
+            (
+                basic("{{user}}", "{{sandi}}"),
+                "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+            ),
+            (basic("test", "123£"), "Basic dGVzdDoxMjPCow=="),
+            (basic("kunci", ""), "Basic a3VuY2k6"),
+            (bearer("abc.def"), "Bearer abc.def"),
+            (bearer(" {{token}} "), "Bearer abc.def"),
+        ] {
+            let sent = sent_authorization(|base| {
+                let mut request = get(&base);
+                request.auth = Some(auth);
+                request
+            });
+
+            assert_eq!(sent, [expected]);
+        }
+    }
+
+    #[test]
+    fn auth_replaces_every_other_authorization() {
+        for auth in [basic("Aladdin", "open sesame"), bearer("abc.def")] {
+            let sent = sent_authorization(|base| {
+                // User di URL juga dikirim sebagai header Authorization.
+                let mut request = get(&base.replace("http://", "http://lain:lain@"));
+                request.headers = vec![
+                    "authorization: manual".to_string(),
+                    "Authorization: manual juga".to_string(),
+                ];
+                request.auth = Some(auth);
+                request
+            });
+
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert!(!sent[0].contains("manual"), "{sent:?}");
+            assert_ne!(sent[0], "Basic bGFpbjpsYWlu");
+        }
+    }
+
+    #[test]
+    fn manual_authorization_is_sent_without_auth() {
+        let sent = sent_authorization(|base| {
+            let mut request = get(&base);
+            request.headers = vec!["Authorization: manual".to_string()];
+            request
+        });
+
+        assert_eq!(sent, ["manual"]);
+    }
+
+    #[test]
+    fn unusable_auth_is_an_error_without_its_value() {
+        for (auth, message) in [
+            (bearer(" "), "Token"),
+            (bearer("{{kosong}}"), "Token"),
+            (basic("", "{{kosong}}"), "User dan sandi"),
+            (bearer("{{dua_baris}}"), "Token"),
+            (bearer("{{salah}}"), "{{salah}}"),
+            (basic("{{salah}}", ""), "{{salah}}"),
+            (basic("", "{{salah}}"), "{{salah}}"),
+        ] {
+            let mut request = get("http://127.0.0.1:1/");
+            request.auth = Some(auth);
+
+            let error = request.send(Some(&auth_env())).unwrap_err().to_string();
+
+            assert!(error.contains(message), "{error}");
+            assert!(error.contains("tidak dikirim"), "{error}");
+            assert!(!error.contains("abc"), "{error}");
+        }
+    }
+
+    #[test]
+    fn authorization_name_ignores_case_and_spaces() {
+        assert!(is_authorization(" AUTHORIZATION "));
+        assert!(!is_authorization("Proxy-Authorization"));
     }
 
     #[test]

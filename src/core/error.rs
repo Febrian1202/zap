@@ -22,6 +22,13 @@ pub enum ZapError {
     #[error("{part} dengan nilai \"{value}\" belum punya nama, request tidak dikirim")]
     MissingName { part: &'static str, value: String },
 
+    #[error("{0} di Auth masih kosong, request tidak dikirim")]
+    EmptyAuth(&'static str),
+
+    // Nilainya sengaja tidak disebut, karena ini rahasia.
+    #[error("Token di Auth berisi karakter yang tidak boleh ada di header, request tidak dikirim")]
+    InvalidToken,
+
     #[error("URL masih kosong, request tidak dikirim")]
     EmptyUrl,
 
